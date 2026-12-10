@@ -25,10 +25,10 @@ export function postKarigarIssue(db: Database.Database, p: KarigarIssueInput): {
     ).get(slipNo, ts, p.karigarId, p.purpose, p.notes) as { id: number };
 
     const insertLine = db.prepare(
-      `INSERT INTO karigar_issue_items (issue_id, category, stamp, weight_mg, note) VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO karigar_issue_items (issue_id, category, stamp, weight_ug, note) VALUES (?, ?, ?, ?, ?)`,
     );
     const insertShopMetal = db.prepare(
-      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note)
+      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note)
        VALUES (?, 'karigar_issue', ?, NULL, ?, ?, 0, ?, ?)`,
     );
     const insertKarigarLine = db.prepare(
@@ -37,9 +37,9 @@ export function postKarigarIssue(db: Database.Database, p: KarigarIssueInput): {
     );
 
     for (const l of p.lines) {
-      insertLine.run(row.id, l.category, l.stamp, l.weightMg, l.note);
-      insertShopMetal.run(ts, row.id, l.category, l.stamp, l.weightMg, `issue ${slipNo}`);
-      insertKarigarLine.run(ts, p.karigarId, row.id, l.category, l.stamp, l.weightMg, `issue ${slipNo}`);
+      insertLine.run(row.id, l.category, l.stamp, l.weightUg, l.note);
+      insertShopMetal.run(ts, row.id, l.category, l.stamp, l.weightUg, `issue ${slipNo}`);
+      insertKarigarLine.run(ts, p.karigarId, row.id, l.category, l.stamp, l.weightUg, `issue ${slipNo}`);
     }
 
     return { id: row.id, slipNo };
@@ -64,14 +64,14 @@ export function postKarigarReceipt(db: Database.Database, p: KarigarReceiptInput
     ).get(slipNo, ts, p.karigarId, p.relatedIssueId ?? null, p.labourPaise, p.notes) as { id: number };
 
     const insertLine = db.prepare(
-      `INSERT INTO karigar_receipt_items (receipt_id, item_id, category, stamp, qty, weight_mg, wastage_mg, note)
+      `INSERT INTO karigar_receipt_items (receipt_id, item_id, category, stamp, qty, weight_ug, wastage_ug, note)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const updItem = db.prepare(
-      `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_mg = stock_wt_mg + ?, updated_at = unixepoch() WHERE id = ?`,
+      `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_ug = stock_wt_ug + ?, updated_at = unixepoch() WHERE id = ?`,
     );
     const insertShopMetal = db.prepare(
-      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note)
+      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note)
        VALUES (?, 'karigar_receipt', ?, NULL, ?, ?, ?, 0, ?)`,
     );
     const insertKarigarMetal = db.prepare(
@@ -80,15 +80,15 @@ export function postKarigarReceipt(db: Database.Database, p: KarigarReceiptInput
     );
 
     for (const l of p.lines) {
-      insertLine.run(row.id, l.itemId ?? null, l.category, l.stamp, l.qty, l.weightMg, l.wastageMg, l.note);
-      if (l.itemId && (l.qty > 0 || l.weightMg > 0)) {
-        updItem.run(l.qty, l.weightMg, l.itemId);
+      insertLine.run(row.id, l.itemId ?? null, l.category, l.stamp, l.qty, l.weightUg, l.wastageUg, l.note);
+      if (l.itemId && (l.qty > 0 || l.weightUg > 0)) {
+        updItem.run(l.qty, l.weightUg, l.itemId);
       }
-      if (l.weightMg > 0) {
-        insertShopMetal.run(ts, row.id, l.category, l.stamp, l.weightMg, `receipt ${slipNo}`);
+      if (l.weightUg > 0) {
+        insertShopMetal.run(ts, row.id, l.category, l.stamp, l.weightUg, `receipt ${slipNo}`);
       }
       // karigar's obligation is settled by (received + wastage): wastage is metal consumed during work
-      const settle = l.weightMg + l.wastageMg;
+      const settle = l.weightUg + l.wastageUg;
       if (settle > 0) {
         insertKarigarMetal.run(ts, p.karigarId, row.id, l.category, l.stamp, settle, `receipt ${slipNo}`);
       }
@@ -136,7 +136,7 @@ export function listKarigarBalances(db: Database.Database): any[] {
   return db.prepare(
     `SELECT k.id, k.name, k.phone,
             COALESCE(SUM(CASE WHEN kl.kind='cash' THEN kl.debit-kl.credit END),0) AS cashBalance,
-            COALESCE(SUM(CASE WHEN kl.kind='metal' THEN kl.debit-kl.credit END),0) AS metalBalanceMg
+            COALESCE(SUM(CASE WHEN kl.kind='metal' THEN kl.debit-kl.credit END),0) AS metalBalanceUg
      FROM karigars k
      LEFT JOIN karigar_ledger kl ON kl.karigar_id = k.id
      GROUP BY k.id, k.name, k.phone

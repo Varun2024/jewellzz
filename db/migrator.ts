@@ -5,12 +5,17 @@ import path from 'node:path';
 // ponytail: sql files + version table. Simple enough that a schema-DSL never earned its keep.
 
 function migrationsDir(): string {
-  // At runtime this file may live in dist-electron/db/. Fall back to source dir in dev.
+  // Packaged: electron-builder ships db/migrations as extraResources → process.resourcesPath/db/migrations.
+  // Dev: tsc output lives in dist-electron/db/, so fall back to the source tree.
   const candidates = [
     path.join(__dirname, 'migrations'),
     path.join(__dirname, '..', '..', 'db', 'migrations'),
     path.join(process.cwd(), 'db', 'migrations'),
   ];
+  const resPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resPath) {
+    candidates.unshift(path.join(resPath, 'db', 'migrations'));
+  }
   for (const c of candidates) if (fs.existsSync(c)) return c;
   throw new Error('migrations dir not found');
 }

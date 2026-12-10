@@ -16,7 +16,7 @@ import { CH, invoke } from '@/lib/ipc';
 import type { MetalRate } from '@shared/ipc';
 import { PartiesScreen } from '@/features/parties/PartiesScreen';
 import { ItemsScreen } from '@/features/items/ItemsScreen';
-import { StockScreen } from '@/features/stock/StockScreen';
+import { StockScreen } from '@/features/inventory/StockScreen';
 import { SaleScreen } from '@/features/sale/SaleScreen';
 import { PurchaseScreen } from '@/features/purchase/PurchaseScreen';
 import { LedgersScreen } from '@/features/ledgers/LedgersScreen';
@@ -29,6 +29,7 @@ import { SettingsScreen } from '@/features/settings/SettingsScreen';
 import { JobsScreen } from '@/features/jobs/JobsScreen';
 import { RefiningScreen } from '@/features/refining/RefiningScreen';
 import { CatalogScreen } from '@/features/catalog/CatalogScreen';
+import { InflowScreen } from '@/features/inventory/InflowScreen';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { Bell } from '@/features/bell/Bell';
 import { ShortcutSheet } from '@/features/shortcuts/ShortcutSheet';
@@ -47,6 +48,7 @@ const NAV = [
   { key: 'home',     label: 'Today',    shortcut: '',    icon: HomeIcon, ownerOnly: true },
   { key: 'sale',     label: 'Sale',     shortcut: 'F2',  icon: SaleIcon },
   { key: 'purchase', label: 'Purchase', shortcut: 'F3',  icon: PurchaseIcon },
+  { key: 'inflow',   label: 'Inflow',   shortcut: '',    icon: PurchaseIcon },
   { key: 'stock',    label: 'Stock',    shortcut: 'F4',  icon: StockIcon },
   { key: 'ledgers',  label: 'Ledgers',  shortcut: 'F5',  icon: LedgersIcon },
   { key: 'parties',  label: 'Parties',  shortcut: 'F6',  icon: PartiesIcon },
@@ -429,6 +431,7 @@ function Screen({ area, me, onOpenCounter }: {
     case 'home':     return <HomeScreen me={me} onOpenCounter={onOpenCounter} />;
     case 'sale':     return <SaleScreen />;
     case 'purchase': return <PurchaseScreen />;
+    case 'inflow':   return <InflowScreen />;
     case 'stock':    return <StockScreen />;
     case 'ledgers':  return <LedgersScreen />;
     case 'parties':  return <PartiesScreen />;

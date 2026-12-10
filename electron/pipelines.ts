@@ -31,17 +31,17 @@ export function createApproval(db: Database.Database, p: ApprovalInput): { id: n
     ).get(slipNo, ts, p.partyId, p.promisedReturnDate, p.notes) as { id: number };
 
     const insertLine = db.prepare(
-      `INSERT INTO approval_items (approval_id, item_id, category, stamp, qty, weight_mg, note)
+      `INSERT INTO approval_items (approval_id, item_id, category, stamp, qty, weight_ug, note)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     const decStock = db.prepare(
-      `UPDATE items SET stock_qty = stock_qty - ?, stock_wt_mg = stock_wt_mg - ?, updated_at = unixepoch()
+      `UPDATE items SET stock_qty = stock_qty - ?, stock_wt_ug = stock_wt_ug - ?, updated_at = unixepoch()
        WHERE id = ?`,
     );
 
     for (const l of p.lines) {
-      insertLine.run(row.id, l.itemId, l.category, l.stamp ?? null, l.qty, l.weightMg, l.note);
-      decStock.run(l.qty, l.weightMg, l.itemId);
+      insertLine.run(row.id, l.itemId, l.category, l.stamp ?? null, l.qty, l.weightUg, l.note);
+      decStock.run(l.qty, l.weightUg, l.itemId);
     }
     return { id: row.id, slipNo };
   })();
@@ -58,10 +58,10 @@ export function resolveApproval(db: Database.Database, p: ApprovalResolve): { id
     if (p.status === 'returned' || p.status === 'cancelled') {
       const lines = db.prepare('SELECT * FROM approval_items WHERE approval_id = ?').all(p.id) as any[];
       const incStock = db.prepare(
-        `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_mg = stock_wt_mg + ?, updated_at = unixepoch()
+        `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_ug = stock_wt_ug + ?, updated_at = unixepoch()
          WHERE id = ?`,
       );
-      for (const l of lines) incStock.run(l.qty, l.weight_mg, l.item_id);
+      for (const l of lines) incStock.run(l.qty, l.weight_ug, l.item_id);
     }
 
     db.prepare(
@@ -82,13 +82,13 @@ export function createRepair(db: Database.Database, p: RepairInput): { id: numbe
     const total = p.additionPaise + p.labourPaise;
     const row = db.prepare(
       `INSERT INTO repairs (slip_no, ts, party_id, description,
-                            customer_material_category, customer_material_stamp, customer_material_weight_mg,
+                            customer_material_category, customer_material_stamp, customer_material_weight_ug,
                             karigar_id, addition_paise, labour_paise, total_paise, balance_paise,
                             promised_date, notes)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     ).get(
       slipNo, ts, p.partyId, p.description,
-      p.customerMaterialCategory ?? null, p.customerMaterialStamp ?? null, p.customerMaterialWeightMg,
+      p.customerMaterialCategory ?? null, p.customerMaterialStamp ?? null, p.customerMaterialWeightUg,
       p.karigarId ?? null, p.additionPaise, p.labourPaise, total, total,
       p.promisedDate, p.notes,
     ) as { id: number };

@@ -54,6 +54,20 @@
 10. [ ] Bill format editor
 11. [x] Purchase register screen — tabbed under Purchase (New / Register). Date range + supplier filter, settled/due pills, running totals in header. Backend `purchasesList` IPC was already in place.
 
+## Phase 6 — Inventory redesign (2026-12-10, branch `feat/inventory-redesign`)
+
+- [x] Weights migrated mg→µg everywhere (migration 0010 ×1000; µg helpers in `shared/weight.ts`/`lib/format.ts`)
+- [x] Design-master `items` with dual labour/wastage purchase+sale rates
+- [x] New tables: `purchase_bills`, `stock_lots` (bulk by weight), `pieces` (tagged single/pair), `stock_ledger` (append-only) — migrations 0011/0012 (0012 backfills opening stock into lots)
+- [x] Handlers (one txn, append-only, audit_log): postPurchaseBill, convertLot ↔ reverseConvert, moveStatus, auditRun/auditConfirmMissing, stockBalance, pieceByTag, piecesList, lotsList, ageing
+- [x] Piece sale via `postSale` pieceId → releaseSoldStock atomic double-sell guard
+- [x] Screens: design master, Inflow, ConvertModal (+Code-128 tag print), unified Stock register (lots+pieces+status+scan-audit), sale-by-scan, ageing Reports tab
+- [x] On-hand display derived from lots+pieces (`ON_HAND_SQL`), not the legacy counter
+- [x] 20-task SDD plan executed task-by-task + whole-branch review; `pnpm test` 32/0, smoke 73/0, typecheck + build green
+- [ ] Deferred (Task 5b): drop legacy `items.stock_qty/stock_wt_ug` once old F2/F3 sale/purchase paths retire (metal-ledger rework = separate follow-up project)
+
+**Trigger to advance / merge:** whole-branch review clean (done), gates green (done). Merge to `main` is a human decision (shared branch).
+
 ## Skipped forever (unless explicitly revived)
 
 - LAN/multi-user

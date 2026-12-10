@@ -1,9 +1,10 @@
 import type Database from 'better-sqlite3';
+import { UG_PER_GRAM } from '../shared/weight';
 import type { RefiningSend, RefiningReceive } from '../shared/ipc';
 
 // ponytail: one txn per state change. Refining loss is expected + absorbed —
 // party_ledger metal credit at receipt matches SENT weight (settles the debit).
-// metal_ledger honestly shows shop lost `sent - received` mg of metal (business cost).
+// metal_ledger honestly shows shop lost `sent - received` µg of metal (business cost).
 
 function nextSlipNo(db: Database.Database): string {
   const key = 'refining_next_no';
@@ -27,21 +28,21 @@ export function sendRefiningLot(db: Database.Database, p: RefiningSend): { id: n
 
     const row = db.prepare(
       `INSERT INTO refining_lots (slip_no, ts, refiner_party_id,
-                                  sent_category, sent_stamp, sent_weight_mg, notes)
+                                  sent_category, sent_stamp, sent_weight_ug, notes)
        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-    ).get(slipNo, ts, p.refinerPartyId, p.sentCategory, p.sentStamp, p.sentWeightMg, p.notes) as { id: number };
+    ).get(slipNo, ts, p.refinerPartyId, p.sentCategory, p.sentStamp, p.sentWeightUg, p.notes) as { id: number };
 
     // shop metal out
     db.prepare(
-      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note)
+      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note)
        VALUES (?, 'refining_send', ?, ?, ?, ?, 0, ?, ?)`,
-    ).run(ts, row.id, p.refinerPartyId, p.sentCategory, p.sentStamp, p.sentWeightMg, `refining ${slipNo}`);
+    ).run(ts, row.id, p.refinerPartyId, p.sentCategory, p.sentStamp, p.sentWeightUg, `refining ${slipNo}`);
 
     // refiner owes shop the metal
     db.prepare(
       `INSERT INTO party_ledger (ts, party_id, ref_type, ref_id, kind, category, stamp, debit, credit, note)
        VALUES (?, ?, 'refining_send', ?, 'metal', ?, ?, ?, 0, ?)`,
-    ).run(ts, p.refinerPartyId, row.id, p.sentCategory, p.sentStamp, p.sentWeightMg, `refining ${slipNo}`);
+    ).run(ts, p.refinerPartyId, row.id, p.sentCategory, p.sentStamp, p.sentWeightUg, `refining ${slipNo}`);
 
     return { id: row.id, slipNo };
   })();
@@ -49,7 +50,7 @@ export function sendRefiningLot(db: Database.Database, p: RefiningSend): { id: n
 
 // ── RECEIVE ────────────────────────────────────────────────────────────
 export function receiveRefiningLot(db: Database.Database, p: RefiningReceive): {
-  id: number; lossMg: number; chargesBalancePaise: number;
+  id: number; lossUg: number; chargesBalancePaise: number;
 } {
   return db.transaction(() => {
     const lot = db.prepare('SELECT * FROM refining_lots WHERE id = ?').get(p.id) as any;
@@ -57,29 +58,29 @@ export function receiveRefiningLot(db: Database.Database, p: RefiningReceive): {
     if (lot.status !== 'sent') throw new Error(`lot ${lot.slip_no} is already ${lot.status}`);
 
     const ts = Math.floor(Date.now() / 1000);
-    const lossMg = lot.sent_weight_mg - p.receivedWeightMg;
+    const lossUg = lot.sent_weight_ug - p.receivedWeightUg;
     const chargesBalance = p.chargesPaise - p.paidCashPaise;
 
     db.prepare(
       `UPDATE refining_lots SET
-         received_category = ?, received_stamp = ?, received_weight_mg = ?,
-         loss_mg = ?,
+         received_category = ?, received_stamp = ?, received_weight_ug = ?,
+         loss_ug = ?,
          charges_paise = ?, paid_cash_paise = ?, charges_balance_paise = ?,
          status = 'received', received_at = ?
        WHERE id = ?`,
     ).run(
-      p.receivedCategory, p.receivedStamp, p.receivedWeightMg,
-      lossMg,
+      p.receivedCategory, p.receivedStamp, p.receivedWeightUg,
+      lossUg,
       p.chargesPaise, p.paidCashPaise, chargesBalance,
       ts, p.id,
     );
 
     // shop metal in (only what actually came back — the loss is the shop's cost)
-    if (p.receivedWeightMg > 0) {
+    if (p.receivedWeightUg > 0) {
       db.prepare(
-        `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note)
+        `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note)
          VALUES (?, 'refining_receive', ?, ?, ?, ?, ?, 0, ?)`,
-      ).run(ts, lot.id, lot.refiner_party_id, p.receivedCategory, p.receivedStamp, p.receivedWeightMg, `refining ${lot.slip_no}`);
+      ).run(ts, lot.id, lot.refiner_party_id, p.receivedCategory, p.receivedStamp, p.receivedWeightUg, `refining ${lot.slip_no}`);
     }
 
     // settle refiner's metal debt for the SENT amount (expected loss is absorbed)
@@ -88,8 +89,8 @@ export function receiveRefiningLot(db: Database.Database, p: RefiningReceive): {
        VALUES (?, ?, 'refining_receive', ?, 'metal', ?, ?, 0, ?, ?)`,
     ).run(
       ts, lot.refiner_party_id, lot.id,
-      lot.sent_category, lot.sent_stamp, lot.sent_weight_mg,
-      `refining ${lot.slip_no}${lossMg > 0 ? ` (loss ${(lossMg / 1000).toFixed(3)}g)` : ''}`,
+      lot.sent_category, lot.sent_stamp, lot.sent_weight_ug,
+      `refining ${lot.slip_no}${lossUg > 0 ? ` (loss ${(lossUg / UG_PER_GRAM).toFixed(3)}g)` : ''}`,
     );
 
     // charges: cash paid now, remainder owed
@@ -106,7 +107,7 @@ export function receiveRefiningLot(db: Database.Database, p: RefiningReceive): {
       ).run(ts, lot.refiner_party_id, lot.id, chargesBalance, `refining charges ${lot.slip_no}`);
     }
 
-    return { id: lot.id, lossMg, chargesBalancePaise: chargesBalance };
+    return { id: lot.id, lossUg, chargesBalancePaise: chargesBalance };
   })();
 }
 
@@ -120,12 +121,12 @@ export function cancelRefiningLot(db: Database.Database, id: number): { id: numb
 
     // contra: put shop metal back
     db.prepare(
-      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note, reverses_id)
+      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note, reverses_id)
        VALUES (?, 'refining_cancel', ?, ?, ?, ?, ?, 0, ?,
                (SELECT id FROM metal_ledger WHERE ref_type='refining_send' AND ref_id=? LIMIT 1))`,
     ).run(
       ts, lot.id, lot.refiner_party_id,
-      lot.sent_category, lot.sent_stamp, lot.sent_weight_mg,
+      lot.sent_category, lot.sent_stamp, lot.sent_weight_ug,
       `cancel refining ${lot.slip_no}`, lot.id,
     );
     // clear refiner's metal debt
@@ -135,7 +136,7 @@ export function cancelRefiningLot(db: Database.Database, id: number): { id: numb
                (SELECT id FROM party_ledger WHERE ref_type='refining_send' AND ref_id=? LIMIT 1))`,
     ).run(
       ts, lot.refiner_party_id, lot.id,
-      lot.sent_category, lot.sent_stamp, lot.sent_weight_mg,
+      lot.sent_category, lot.sent_stamp, lot.sent_weight_ug,
       `cancel refining ${lot.slip_no}`, lot.id,
     );
 

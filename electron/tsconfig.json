@@ -17,5 +17,6 @@
       "@shared/*": ["shared/*"]
     }
   },
-  "include": ["../electron", "../shared", "../db", "../scripts"]
+  "include": ["../electron", "../shared", "../db", "../scripts"],
+  "exclude": ["../electron/**/*.test.ts"]
 }

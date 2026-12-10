@@ -9,13 +9,16 @@ export const SaleLineInput = z.object({
   stamp: z.string().nullable(),
   hsn: z.string().default(''),
   qty: z.number().int().default(0),
-  weightMg: z.number().int().min(0).default(0),   // canonical mg
+  weightUg: z.number().int().min(0).default(0),   // canonical µg
   ratePaise: z.number().int().min(0).default(0),  // per gram / per carat / per pcs
   makingMode: ChargeMode,
   makingValue: z.number().int().min(0).default(0),
   wastageMode: ChargeMode,
   wastageValue: z.number().int().min(0).default(0),
   gstBp: z.number().int().min(0).max(10000).default(300),
+  // tagged-piece line (pieceId) | bulk line off a lot (lotId) | legacy untagged (neither). Never both.
+  pieceId: z.number().int().positive().optional(),
+  lotId: z.number().int().positive().optional(),
 });
 export type SaleLineInput = z.infer<typeof SaleLineInput>;
 
@@ -26,7 +29,7 @@ export const SalePaymentInput = z.discriminatedUnion('kind', [
     kind: z.literal('old_gold'),
     metalCategory: z.enum(['gold', 'silver']),
     metalStamp: z.string().min(1),
-    metalWeightMg: z.number().int().min(0),
+    metalWeightUg: z.number().int().min(0),
     metalRatePaise: z.number().int().min(0), // per gram
   }),
 ]);

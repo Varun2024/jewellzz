@@ -5,7 +5,8 @@
 import { useEffect, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useMutation, errText } from '@/lib/useAsync';
-import { gramsToMg, caratToMg, rupeesToPaise } from '@/lib/format';
+import { rupeesToPaise } from '@/lib/format';
+import { gramsToUg, caratToUg } from '@shared/weight';
 import type { Item, Party, PurchaseLineInput, MetalRate } from '@shared/ipc';
 import {
   Sheet, Button, Field, Rupee, Pill, Progress, toast,
@@ -100,7 +101,7 @@ export function NewPurchase({ onViewRegister }: { onViewRegister?: () => void })
       stamp: l.stamp,
       hsn: l.hsn,
       qty: Math.round(l.qty),
-      weightMg: l.unit === 'gms' ? gramsToMg(l.weight) : l.unit === 'carat' ? caratToMg(l.weight) : 0,
+      weightUg: l.unit === 'gms' ? gramsToUg(l.weight) : l.unit === 'carat' ? caratToUg(l.weight) : 0,
       ratePaise: rupeesToPaise(l.ratePerUnit),
       gstBp: Math.round(l.gstPct * 100),
     }));

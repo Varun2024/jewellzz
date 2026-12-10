@@ -27,9 +27,9 @@ export function register(ipc: IpcMain): void {
     const args = status ? [status] : [];
     return db.prepare(
       `SELECT r.id, r.slip_no as slipNo, r.ts, r.refiner_party_id as refinerPartyId, p.name as refinerName,
-              r.sent_category as sentCategory, r.sent_stamp as sentStamp, r.sent_weight_mg as sentWeightMg,
+              r.sent_category as sentCategory, r.sent_stamp as sentStamp, r.sent_weight_ug as sentWeightUg,
               r.received_category as receivedCategory, r.received_stamp as receivedStamp,
-              r.received_weight_mg as receivedWeightMg, r.loss_mg as lossMg,
+              r.received_weight_ug as receivedWeightUg, r.loss_ug as lossUg,
               r.charges_paise as chargesPaise, r.paid_cash_paise as paidCashPaise,
               r.charges_balance_paise as chargesBalancePaise,
               r.status, r.received_at as receivedAt, r.notes

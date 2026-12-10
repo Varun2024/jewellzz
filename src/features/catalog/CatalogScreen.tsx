@@ -13,7 +13,7 @@ type GridRow = {
   id: number; sku: string; name: string;
   category: 'gold' | 'silver' | 'stone' | 'artificial';
   stamp: string | null; unit: 'gms' | 'carat' | 'pcs';
-  tags: string; stockQty: number; stockWtMg: number;
+  tags: string; onHandQty: number; onHandWtUg: number;
   primaryPhoto: string | null; photoCount: number;
   collectionNames: string | null;
 };
@@ -219,8 +219,8 @@ function CatalogCard({ row, selected, onToggle, onOpen }: {
         <div><CategoryBadge category={row.category} stamp={row.stamp} /></div>
         <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', fontFamily: 'var(--font-mono)' }}>
           {row.unit === 'pcs'
-            ? <><Num value={row.stockQty} /> pcs</>
-            : <Weight mg={row.stockWtMg} unit={row.unit === 'carat' ? 'ct' : 'g'} />}
+            ? <><Num value={row.onHandQty} /> pcs</>
+            : <Weight ug={row.onHandWtUg} unit={row.unit === 'carat' ? 'ct' : 'g'} />}
         </div>
         {row.collectionNames && (
           <div style={{
@@ -343,8 +343,8 @@ function ItemDetailModal({ itemId, onClose, collections }: {
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>{item.sku}</span>
             <span style={{ fontSize: 'var(--t-sm)' }}>
               {item.unit === 'pcs'
-                ? <><Num value={item.stockQty} /> pcs</>
-                : <Weight mg={item.stockWtMg} unit={item.unit === 'carat' ? 'ct' : 'g'} />}
+                ? <><Num value={item.onHandQty} /> pcs</>
+                : <Weight ug={item.onHandWtUg} unit={item.unit === 'carat' ? 'ct' : 'g'} />}
             </span>
           </div>
 

@@ -9,12 +9,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useMutation, errText } from '@/lib/useAsync';
 import type { Item, Party, SearchHit, SalePosted, MetalRate } from '@shared/ipc';
-import { useSaleDraft, type RateMap } from './useSaleDraft';
+import type { Piece } from '@shared/inventory';
+import { UG_PER_GRAM, UG_PER_CARAT } from '@shared/weight';
+import { useSaleDraft, makeDraftLine, type RateMap, type DraftLine } from './useSaleDraft';
 import { useAnimatedNumber } from '@/lib/useAnimatedNumber';
 import { Weighing } from '@/components/Weighing';
 import { bell as playBell } from '@/lib/sound';
 import {
-  Sheet, Row, Button, Field, Rupee, Weight, Pill, Progress, Empty, toast,
+  Sheet, Row, Button, Field, Rupee, Weight, Pill, Progress, Empty, InlineAlert, toast,
 } from '@/components/ui';
 
 export function SaleScreen() {
@@ -43,6 +45,10 @@ export function SaleScreen() {
 
   const postMut = useMutation<any, SalePosted>((p) => invoke(CH.salePost, p));
   const printMut = useMutation<{ id: number }, unknown>((p) => invoke(CH.salePrint, p));
+
+  const scanMut = useMutation<string, Piece | null>((tagCode) => invoke(CH.pieceByTag, { tagCode }));
+  const [scanQ, setScanQ] = useState('');
+  const [scanErr, setScanErr] = useState('');
 
   const partyInputRef = useRef<HTMLInputElement>(null);
   const itemInputRef = useRef<HTMLInputElement>(null);
@@ -131,6 +137,38 @@ export function SaleScreen() {
     addLine(it);
     setItemQ(''); setItemHits([]);
     itemInputRef.current?.focus();
+  }
+
+  // Scan-to-fill: resolve a tag to an in_stock piece and add ONE pre-filled line carrying its pieceId.
+  // Unavailable/unknown/duplicate tags show an inline error and add nothing.
+  async function scanTag() {
+    const tag = scanQ.trim().toUpperCase();
+    if (!tag || scanMut.loading) return;
+    setScanErr('');
+    let piece: Piece | null;
+    try { piece = await scanMut.run(tag); } catch (e) { setScanErr(errText(e)); return; }
+    if (!piece) { setScanErr(`Tag ${tag} not found`); return; }
+    if (piece.status !== 'in_stock' || piece.active !== 1) {
+      setScanErr(`Piece ${piece.tagCode} not available (${piece.active !== 1 ? 'melted' : piece.status})`);
+      return;
+    }
+    if (draft.lines.some((l) => l.pieceId === piece!.id)) { setScanErr(`Piece ${piece.tagCode} is already on this bill`); return; }
+    const it = items.find((i) => i.id === piece!.itemId);
+    if (!it) { setScanErr(`Item for ${piece.tagCode} not found`); return; }
+    const base = makeDraftLine(it, rates);
+    const line: DraftLine = {
+      ...base,
+      pieceId: piece.id,
+      qty: piece.qty,
+      weight: it.unit === 'carat' ? piece.netWtUg / UG_PER_CARAT : it.unit === 'gms' ? piece.netWtUg / UG_PER_GRAM : 0,
+      makingMode: piece.labourMode as DraftLine['makingMode'],
+      makingValue: piece.labourSaleValue / 100,
+      wastageMode: piece.wastageMode as DraftLine['wastageMode'],
+      wastageValue: piece.wastageSaleValue / 100,
+      description: `${it.name} · ${piece.tagCode}`,
+    };
+    setDraft((d) => ({ ...d, lines: [...d.lines, line] }));
+    setScanQ('');
   }
 
   async function post() {
@@ -290,6 +328,18 @@ export function SaleScreen() {
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Tag scan */}
+          <div>
+            <Field
+              label="Scan tag"
+              value={scanQ}
+              onChange={(e) => setScanQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void scanTag(); } }}
+              placeholder="scan tag code, e.g. ACR-STAMP-0042"
+            />
+            {scanErr && <InlineAlert message={scanErr} onDismiss={() => setScanErr('')} />}
           </div>
 
           {/* Lines table */}
@@ -626,17 +676,6 @@ function ChargeCell({
         <option value="per_gram">/g</option>
         <option value="per_pcs">/pc</option>
       </select>
-    </div>
-  );
-}
-
-function InlineAlert({ message, onDismiss }: { message: string; onDismiss?: () => void }) {
-  return (
-    <div className="alert">
-      <span style={{ whiteSpace: 'pre-wrap' }}>{message}</span>
-      {onDismiss && (
-        <button className="alert__dismiss" onClick={onDismiss} aria-label="dismiss">×</button>
-      )}
     </div>
   );
 }

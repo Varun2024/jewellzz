@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { gramsToMg, caratToMg } from '@/lib/format';
+import { gramsToUg, caratToUg } from '@/lib/format';
 import type { Karigar } from '@shared/ipc';
 import {
   Sheet, Button, Field, Weight, Pill, Progress, Empty,
@@ -44,7 +44,7 @@ export function IssueTab() {
         lines: lines.map((l) => ({
           category: l.category,
           stamp: l.category === 'gold' || l.category === 'silver' ? l.stamp : '',
-          weightMg: l.unit === 'ct' ? caratToMg(l.weight) : gramsToMg(l.weight),
+          weightUg: l.unit === 'ct' ? caratToUg(l.weight) : gramsToUg(l.weight),
           note: l.note,
         })),
       };
@@ -205,7 +205,7 @@ export function IssueTab() {
                       {new Date(i.ts * 1000).toLocaleString('en-IN')}
                     </td>
                     <td>{i.karigarName}</td>
-                    <td className="num"><Weight mg={i.totalMg ?? 0} /></td>
+                    <td className="num"><Weight ug={i.totalUg ?? 0} /></td>
                     <td style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>{i.purpose}</td>
                   </tr>
                 ))}

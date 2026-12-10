@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Plus } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { gramsToMg, caratToMg } from '@/lib/format';
+import { gramsToUg, caratToUg } from '@/lib/format';
 import type { Item, Party } from '@shared/ipc';
 import { StatusChip, fmtDate } from './shared';
 import {
@@ -66,7 +66,7 @@ export function ApprovalsTab() {
         lines: lines.map((l) => ({
           itemId: l.itemId, category: l.category, stamp: l.stamp,
           qty: Math.round(l.qty),
-          weightMg: l.unit === 'ct' ? caratToMg(l.weight) : l.unit === 'g' ? gramsToMg(l.weight) : 0,
+          weightUg: l.unit === 'ct' ? caratToUg(l.weight) : l.unit === 'g' ? gramsToUg(l.weight) : 0,
           note: l.note,
         })),
       });
@@ -242,7 +242,7 @@ export function ApprovalsTab() {
                     <td>{a.partyName}</td>
                     <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>{a.promisedReturnDate || '—'}</td>
                     <td className="num"><Num value={a.totalQty ?? 0} /></td>
-                    <td className="num"><Weight mg={a.totalMg ?? 0} /></td>
+                    <td className="num"><Weight ug={a.totalUg ?? 0} /></td>
                     <td><StatusChip status={a.status} /></td>
                     <td className="num">
                       {a.status === 'open' && (

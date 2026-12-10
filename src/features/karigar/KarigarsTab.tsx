@@ -8,7 +8,7 @@ import {
   Sheet, Button, Field, Rupee, Weight, Progress, Empty,
 } from '@/components/ui';
 
-type Balance = { id: number; name: string; phone: string | null; cashBalance: number; metalBalanceMg: number };
+type Balance = { id: number; name: string; phone: string | null; cashBalance: number; metalBalanceUg: number };
 
 const EMPTY: KarigarInput & { id?: number } = {
   name: '', phone: '', address: '',
@@ -131,9 +131,9 @@ export function KarigarsTab() {
                       </span>
                     </td>
                     <td className="num">
-                      {k.metalBalanceMg
-                        ? <span style={{ color: k.metalBalanceMg > 0 ? 'var(--accent-press)' : undefined }}>
-                            <Weight mg={k.metalBalanceMg} />
+                      {k.metalBalanceUg
+                        ? <span style={{ color: k.metalBalanceUg > 0 ? 'var(--accent-press)' : undefined }}>
+                            <Weight ug={k.metalBalanceUg} />
                           </span>
                         : <span style={{ color: 'var(--text-faint)' }}>—</span>}
                     </td>

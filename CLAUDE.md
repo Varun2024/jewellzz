@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `PRD.md` — product spec (jewellery shop MVP scope)
 - `phases.md` — phase checklist, always update when finishing a chunk
 - `memory.md` — locked decisions + non-obvious gotchas (native build, ledger conventions, item shape)
-- `rules.md` — money-in-paise / weight-in-mg / append-only ledger discipline
+- `rules.md` — money-in-paise / weight-in-µg (micrograms) / append-only ledger discipline
 - `PLAN.md` — dated progress log; append an entry at the end of each significant chunk
 
 ## Commands
@@ -54,7 +54,7 @@ src/                renderer — Vite + React + TS
   app/Shell.tsx     sidebar nav, first-launch hint bar, bottom status bar
   features/*        one folder per screen; screens use useAsync + useMutation
   lib/useAsync.ts   loading/error primitives
-  lib/format.ts     fmtPaise, fmtGrams, fmtCarat, gramsToMg, etc.
+  lib/format.ts     fmtPaise, fmtGrams, fmtCarat, gramsToUg, caratToUg, ugToGrams, UG_PER_GRAM/UG_PER_CARAT, etc.
   components/       Logo, CategoryBadge, Status (Spinner/ErrorBanner/LoadingBlock/EmptyState)
   styles/index.css  tokens + component classes (.input .btn .totals .tabs .section-label .kbd)
 ```
@@ -64,8 +64,8 @@ src/                renderer — Vite + React + TS
 - `cash_ledger`, `metal_ledger`, `party_ledger`, `karigar_ledger` are **append-only**. Reversals = new contra row with `reverses_id`. No UPDATE, no DELETE, ever.
 - Sale post = one `db.transaction`: insert sales+sale_items → decrement items stock → append cash/metal/party ledger rows → append audit_log. If any step throws, the whole thing rolls back.
 - Bill number is issued inside the txn from `settings.bill_next_no` (monotonic).
-- Money is integer paise. Weight is integer milligrams. Never floats.
-- Stone/carat conversion: `1 carat = 200 mg` (constant in `lib/format.ts`).
+- Money is integer paise. Weight is integer **micrograms (µg)**. Never floats. `1 g = 1,000,000 µg`.
+- Stone/carat conversion: `1 carat = 200,000 µg` (constant in `lib/format.ts`).
 - Sale rate is per-line and per-gram for gms items, per-carat for carat items, per-pcs for pcs items — see the `mgPerUnit()` helper in `electron/txn.ts`.
 
 ## Data model constraints worth knowing

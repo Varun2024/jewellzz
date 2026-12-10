@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { UG_PER_GRAM, UG_PER_CARAT } from '../shared/weight';
 import { app, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import PDFDocument from 'pdfkit';
 
 const inr = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const p = (paise: number) => `${inr.format(paise / 100)}`;
-const g = (mg: number) => (mg / 1000).toFixed(3);
+const g = (ug: number) => (ug / UG_PER_GRAM).toFixed(3);
 
 const INK    = '#14100E';
 const MUTED  = '#7A6E64';
@@ -154,7 +155,7 @@ export async function printSaleInvoice(db: Database.Database, saleId: number): P
       String(i + 1),
       `${l.description}${l.stamp ? ` (${l.stamp})` : ''}\nHSN ${l.hsn}`,
       String(l.qty || ''),
-      l.weight_mg ? (l.unit === 'carat' ? `${(l.weight_mg / 200).toFixed(3)} ct` : `${g(l.weight_mg)} g`) : '',
+      l.weight_ug ? (l.unit === 'carat' ? `${(l.weight_ug / UG_PER_CARAT).toFixed(3)} ct` : `${g(l.weight_ug)} g`) : '',
       p(l.rate_paise),
       p(l.making_paise + l.wastage_paise),
       p(l.taxable_paise),
@@ -222,7 +223,7 @@ export async function printSaleInvoice(db: Database.Database, saleId: number): P
     doc.font('Helvetica').fontSize(7).fillColor(INK);
     for (const o of og) {
       doc.text(
-        `${o.metal_category} ${o.metal_stamp}  ·  ${g(o.metal_weight_mg)} g  @  ${p(o.metal_rate_paise)}/g  =  ${p(o.amount_paise)}`,
+        `${o.metal_category} ${o.metal_stamp}  ·  ${g(o.metal_weight_ug)} g  @  ${p(o.metal_rate_paise)}/g  =  ${p(o.amount_paise)}`,
         M, y,
       );
       y += 10;

@@ -72,13 +72,13 @@ export function LedgerTab() {
                       </td>
                       <td>{r.note}</td>
                       <td className="num">
-                        {r.debit ? (r.kind === 'cash' ? <Rupee paise={r.debit} /> : <Weight mg={r.debit} />) : ''}
+                        {r.debit ? (r.kind === 'cash' ? <Rupee paise={r.debit} /> : <Weight ug={r.debit} />) : ''}
                       </td>
                       <td className="num">
-                        {r.credit ? (r.kind === 'cash' ? <Rupee paise={r.credit} /> : <Weight mg={r.credit} />) : ''}
+                        {r.credit ? (r.kind === 'cash' ? <Rupee paise={r.credit} /> : <Weight ug={r.credit} />) : ''}
                       </td>
                       <td className="num">
-                        {r.kind === 'cash' ? <Rupee paise={r.balance} /> : <Weight mg={r.balance} />}
+                        {r.kind === 'cash' ? <Rupee paise={r.balance} /> : <Weight ug={r.balance} />}
                       </td>
                     </tr>
                   ))}

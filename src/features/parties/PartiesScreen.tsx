@@ -1,9 +1,10 @@
 /* Parties — form + list. Ported to v2 primitives. */
+import { UG_PER_GRAM } from '@shared/weight';
 
 import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { rupeesToPaise, gramsToMg } from '@/lib/format';
+import { rupeesToPaise, gramsToUg } from '@/lib/format';
 import type { Party, PartyInput } from '@shared/ipc';
 import {
   Sheet, Button, Field, Rupee, Weight, Pill, Progress, Empty, toast,
@@ -12,7 +13,7 @@ import {
 const EMPTY: PartyInput & { id?: number } = {
   name: '', role: 'customer', gstin: '', phone: '',
   address: '', stateCode: '',
-  openingCash: 0, openingMetalMg: 0,
+  openingCash: 0, openingMetalUg: 0,
 };
 
 export function PartiesScreen() {
@@ -47,7 +48,7 @@ export function PartiesScreen() {
       name: p.name, role: p.role,
       gstin: p.gstin ?? '', phone: p.phone ?? '',
       address: p.address, stateCode: p.stateCode,
-      openingCash: p.openingCash, openingMetalMg: p.openingMetalMg,
+      openingCash: p.openingCash, openingMetalUg: p.openingMetalUg,
     });
     save.clearError();
   }
@@ -111,8 +112,8 @@ export function PartiesScreen() {
                 label="Opening metal (g)"
                 numeric
                 type="number" step="0.001"
-                value={form.openingMetalMg / 1000}
-                onChange={(e) => setForm({ ...form, openingMetalMg: gramsToMg(Number(e.target.value) || 0) })}
+                value={form.openingMetalUg / UG_PER_GRAM}
+                onChange={(e) => setForm({ ...form, openingMetalUg: gramsToUg(Number(e.target.value) || 0) })}
               />
             </div>
 
@@ -157,7 +158,7 @@ export function PartiesScreen() {
                       <td style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>{p.phone ?? ''}</td>
                       <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>{p.gstin ?? ''}</td>
                       <td className="num"><Rupee paise={p.openingCash} /></td>
-                      <td className="num">{p.openingMetalMg ? <Weight mg={p.openingMetalMg} /> : <span style={{ color: 'var(--text-faint)' }}>—</span>}</td>
+                      <td className="num">{p.openingMetalUg ? <Weight ug={p.openingMetalUg} /> : <span style={{ color: 'var(--text-faint)' }}>—</span>}</td>
                       <td className="num">
                         <div style={{ display: 'inline-flex', gap: 'var(--s2)' }}>
                           <Button variant="link" onClick={() => edit(p)}>edit</Button>

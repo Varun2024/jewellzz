@@ -3,6 +3,7 @@ import { app, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LedgerRange } from '../shared/ipc';
+import { computeAgeing } from './ageing';
 
 // ponytail: CSV, not xlsx. Excel opens CSV fine and we skip a heavy dep.
 
@@ -90,6 +91,23 @@ export function writeCsvPurchases(db: Database.Database, r: LedgerRange): { path
   }
 
   const file = path.join(exportsDir(), `purchases-${Date.now()}.csv`);
+  fs.writeFileSync(file, lines.join('\r\n') + '\r\n', 'utf8');
+  shell.openPath(file).catch(() => {});
+  return { path: file };
+}
+
+export function writeCsvAgeing(db: Database.Database): { path: string } {
+  const header = ['Kind', 'Ref', 'Item', 'Stamp', 'Qty', 'Weight (g)', 'Fine (g)', 'Purchase Date', 'Bhav (per g)', 'Age (days)', 'Bucket'];
+  const lines = [header.map(esc).join(',')];
+  for (const r of computeAgeing(db)) {
+    lines.push([
+      r.kind, r.ref, r.itemName, r.stamp ?? '', r.qty,
+      (r.wtUg / 1e6).toFixed(5), (r.fineWtUg / 1e6).toFixed(5),
+      new Date(r.purchaseDate * 1000).toISOString().slice(0, 10),
+      toRupees(r.bhavPaise), r.ageDays, r.bucket,
+    ].map(esc).join(','));
+  }
+  const file = path.join(exportsDir(), `ageing-${Date.now()}.csv`);
   fs.writeFileSync(file, lines.join('\r\n') + '\r\n', 'utf8');
   shell.openPath(file).catch(() => {});
   return { path: file };

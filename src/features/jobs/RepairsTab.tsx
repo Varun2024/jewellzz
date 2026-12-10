@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Plus } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { gramsToMg, rupeesToPaise } from '@/lib/format';
+import { gramsToUg, rupeesToPaise } from '@/lib/format';
 import type { Party, Karigar } from '@shared/ipc';
 import { StatusChip, fmtDate } from './shared';
 import {
@@ -47,7 +47,7 @@ export function RepairsTab() {
         partyId, description,
         customerMaterialCategory: material.cat || null,
         customerMaterialStamp: material.stamp || null,
-        customerMaterialWeightMg: gramsToMg(material.weightG),
+        customerMaterialWeightUg: gramsToUg(material.weightG),
         karigarId,
         additionPaise: rupeesToPaise(addition),
         labourPaise: rupeesToPaise(labour),

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { UG_PER_GRAM, UG_PER_CARAT } from '../shared/weight';
 import { app, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,9 +19,9 @@ function labelsDir(): string {
   return dir;
 }
 
-function fmtG(mg: number): string {
-  if (!mg) return '';
-  return `${(mg / 1000).toFixed(3)} g`;
+function fmtG(ug: number): string {
+  if (!ug) return '';
+  return `${(ug / UG_PER_GRAM).toFixed(3)} g`;
 }
 
 async function barcode(sku: string): Promise<Buffer> {
@@ -36,15 +37,26 @@ async function barcode(sku: string): Promise<Buffer> {
 
 export async function printLabels(
   db: Database.Database,
-  input: { itemIds: number[]; copies?: number },
+  input: { itemIds?: number[]; pieceIds?: number[]; copies?: number },
 ): Promise<{ path: string; count: number }> {
-  const { itemIds, copies = 1 } = input;
-  if (itemIds.length === 0) throw new Error('no items selected');
+  const { itemIds = [], pieceIds = [], copies = 1 } = input;
+  if (itemIds.length === 0 && pieceIds.length === 0) throw new Error('no items selected');
 
-  const items = db.prepare(
-    `SELECT id, sku, name, category, stamp, unit, stock_wt_mg as stockWtMg
-     FROM items WHERE id IN (${itemIds.map(() => '?').join(',')})`,
-  ).all(...itemIds) as any[];
+  const items: any[] = [];
+  if (itemIds.length > 0) {
+    items.push(...db.prepare(
+      `SELECT id, sku, name, category, stamp, unit, stock_wt_ug as stockWtUg
+       FROM items WHERE id IN (${itemIds.map(() => '?').join(',')})`,
+    ).all(...itemIds));
+  }
+  // Tag labels: same layout, barcode/SKU line is the piece's tag_code, weight is the piece gross.
+  if (pieceIds.length > 0) {
+    items.push(...db.prepare(
+      `SELECT p.id, p.tag_code AS sku, i.name, i.category, p.stamp, i.unit, p.gross_wt_ug AS stockWtUg
+       FROM pieces p JOIN items i ON i.id = p.item_id
+       WHERE p.id IN (${pieceIds.map(() => '?').join(',')}) ORDER BY p.id`,
+    ).all(...pieceIds));
+  }
 
   // expand by copies
   const labels: typeof items = [];
@@ -85,7 +97,7 @@ export async function printLabels(
 
     // Category + stamp + weight
     doc.font('Helvetica').fontSize(7).fillColor(MUTED);
-    const meta = `${l.category}${l.stamp ? ' · ' + l.stamp : ''}${l.stockWtMg ? ' · ' + fmtG(l.stockWtMg) : ''}`;
+    const meta = `${l.category}${l.stamp ? ' · ' + l.stamp : ''}${l.stockWtUg ? ' · ' + fmtG(l.stockWtUg) : ''}`;
     doc.text(meta, x + 8, y + 25, { width: cellW - 16, ellipsis: true });
 
     // Barcode

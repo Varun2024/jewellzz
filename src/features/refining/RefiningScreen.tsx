@@ -1,10 +1,11 @@
 /* Refining — send impure metal to a refiner, receive purified back. Ported to v2 primitives. */
+import { UG_PER_GRAM } from '@shared/weight';
 
 import { useState } from 'react';
 import { Plus } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { gramsToMg, rupeesToPaise } from '@/lib/format';
+import { gramsToUg, rupeesToPaise } from '@/lib/format';
 import { CategoryBadge } from '@/components/CategoryBadge';
 import type { Party } from '@shared/ipc';
 import { StatusChip, fmtDate } from '@/features/jobs/shared';
@@ -50,7 +51,7 @@ export function RefiningScreen() {
         refinerPartyId: sendForm.refinerPartyId,
         sentCategory: sendForm.sentCategory,
         sentStamp: sendForm.sentStamp,
-        sentWeightMg: gramsToMg(sendForm.sentWeightG),
+        sentWeightUg: gramsToUg(sendForm.sentWeightG),
         notes: sendForm.notes,
       });
       setShowForm(false);
@@ -64,7 +65,7 @@ export function RefiningScreen() {
     setRecvForm({
       receivedCategory: lot.sentCategory,
       receivedStamp: lot.sentCategory === 'gold' ? '24k' : '999',
-      receivedWeightG: lot.sentWeightMg / 1000,
+      receivedWeightG: lot.sentWeightUg / UG_PER_GRAM,
       charges: 0,
       paidCash: 0,
     });
@@ -77,7 +78,7 @@ export function RefiningScreen() {
         id: receiveRow.id,
         receivedCategory: recvForm.receivedCategory,
         receivedStamp: recvForm.receivedStamp,
-        receivedWeightMg: gramsToMg(recvForm.receivedWeightG),
+        receivedWeightUg: gramsToUg(recvForm.receivedWeightG),
         chargesPaise: rupeesToPaise(recvForm.charges),
         paidCashPaise: rupeesToPaise(recvForm.paidCash),
       });
@@ -178,7 +179,7 @@ export function RefiningScreen() {
         {receiveRow && (
           <Sheet title={`Receive ${receiveRow.slipNo}`} style={{ borderColor: 'var(--accent)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s2)', fontSize: 'var(--t-sm)', marginBottom: 'var(--s3)', color: 'var(--text-mute)' }}>
-              Sent · <Weight mg={receiveRow.sentWeightMg} /> of{' '}
+              Sent · <Weight ug={receiveRow.sentWeightUg} /> of{' '}
               <CategoryBadge category={receiveRow.sentCategory} stamp={receiveRow.sentStamp || undefined} />
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 'var(--s3)', marginBottom: 'var(--s3)' }}>
@@ -206,10 +207,10 @@ export function RefiningScreen() {
                   Loss so far
                 </div>
                 <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-press)', fontSize: 'var(--t-md)' }}>
-                  <Weight mg={receiveRow.sentWeightMg - gramsToMg(recvForm.receivedWeightG)} />
+                  <Weight ug={receiveRow.sentWeightUg - gramsToUg(recvForm.receivedWeightG)} />
                   {recvForm.receivedWeightG > 0 && (
                     <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', marginLeft: 4 }}>
-                      ({((1 - (gramsToMg(recvForm.receivedWeightG) / receiveRow.sentWeightMg)) * 100).toFixed(2)}%)
+                      ({((1 - (gramsToUg(recvForm.receivedWeightG) / receiveRow.sentWeightUg)) * 100).toFixed(2)}%)
                     </span>
                   )}
                 </div>
@@ -271,23 +272,23 @@ export function RefiningScreen() {
                       <td>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           <CategoryBadge category={l.sentCategory} stamp={l.sentStamp || undefined} />
-                          <Weight mg={l.sentWeightMg} />
+                          <Weight ug={l.sentWeightUg} />
                         </div>
                       </td>
                       <td>
                         {l.status === 'received' ? (
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                             <CategoryBadge category={l.receivedCategory} stamp={l.receivedStamp || undefined} />
-                            <Weight mg={l.receivedWeightMg} />
+                            <Weight ug={l.receivedWeightUg} />
                           </div>
                         ) : <span style={{ color: 'var(--text-faint)' }}>—</span>}
                       </td>
                       <td className="num">
                         {l.status === 'received' ? (
                           <span style={{ color: 'var(--accent-press)' }}>
-                            <Weight mg={l.lossMg} />
+                            <Weight ug={l.lossUg} />
                             <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', marginLeft: 4 }}>
-                              ({((l.lossMg / l.sentWeightMg) * 100).toFixed(2)}%)
+                              ({((l.lossUg / l.sentWeightUg) * 100).toFixed(2)}%)
                             </span>
                           </span>
                         ) : <span style={{ color: 'var(--text-faint)' }}>—</span>}

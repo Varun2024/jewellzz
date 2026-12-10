@@ -13,8 +13,8 @@ export function register(ipc: IpcMain): void {
   on(ipc, CH.partiesCreate, PartyInput, (p) => {
     const row = getDb()
       .prepare(
-        `INSERT INTO parties (name, role, gstin, phone, address, state_code, opening_cash, opening_metal_mg)
-         VALUES (@name, @role, @gstin, @phone, @address, @stateCode, @openingCash, @openingMetalMg)
+        `INSERT INTO parties (name, role, gstin, phone, address, state_code, opening_cash, opening_metal_ug)
+         VALUES (@name, @role, @gstin, @phone, @address, @stateCode, @openingCash, @openingMetalUg)
          RETURNING *`,
       )
       .get({ ...p, gstin: p.gstin ?? null, phone: p.phone ?? null });
@@ -36,7 +36,7 @@ export function register(ipc: IpcMain): void {
           `UPDATE parties SET
              name=@name, role=@role, gstin=@gstin, phone=@phone,
              address=@address, state_code=@stateCode,
-             opening_cash=@openingCash, opening_metal_mg=@openingMetalMg,
+             opening_cash=@openingCash, opening_metal_ug=@openingMetalUg,
              updated_at=unixepoch()
            WHERE id=@id RETURNING *`,
         )

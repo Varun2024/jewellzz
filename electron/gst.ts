@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { UG_PER_GRAM } from '../shared/weight';
 import { app, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -240,7 +241,7 @@ export function computeHsnSummary(db: Database.Database, r: LedgerRange): HsnRow
   const rows = db.prepare(
     `SELECT si.hsn, si.gst_bp, si.unit,
             SUM(si.qty)          as totalQty,
-            SUM(si.weight_mg)    as totalWeightMg,
+            SUM(si.weight_ug)    as totalWeightUg,
             SUM(si.total_paise)  as totalValuePaise,
             SUM(si.taxable_paise) as taxablePaise,
             SUM(si.cgst_paise)   as cgstPaise,
@@ -258,7 +259,7 @@ export function computeHsnSummary(db: Database.Database, r: LedgerRange): HsnRow
     ratePct: ratePct(row.gst_bp),
     uqc: uqcFor(row.unit),
     totalQty: row.totalQty ?? 0,
-    totalWeightG: (row.totalWeightMg ?? 0) / 1000,
+    totalWeightG: (row.totalWeightUg ?? 0) / UG_PER_GRAM,
     totalValuePaise: row.totalValuePaise ?? 0,
     taxablePaise: row.taxablePaise ?? 0,
     cgstPaise: row.cgstPaise ?? 0,

@@ -39,16 +39,16 @@ export function register(ipc: IpcMain): void {
     const rows = db
       .prepare(
         `SELECT id, ts, ref_type as refType, ref_id as refId, party_id as partyId,
-                category, stamp, debit_mg as debitMg, credit_mg as creditMg, note
+                category, stamp, debit_ug as debitUg, credit_ug as creditUg, note
          FROM metal_ledger ${where} ORDER BY ts, id`,
       )
       .all(...args) as any[];
     const bals = new Map<string, number>();
     return rows.map((r: any) => {
       const k = `${r.category}|${r.stamp}`;
-      const b = (bals.get(k) ?? 0) + r.debitMg - r.creditMg;
+      const b = (bals.get(k) ?? 0) + r.debitUg - r.creditUg;
       bals.set(k, b);
-      return { ...r, balanceMg: b };
+      return { ...r, balanceUg: b };
     });
   });
 
@@ -56,9 +56,9 @@ export function register(ipc: IpcMain): void {
     getDb()
       .prepare(
         `SELECT category, stamp,
-                SUM(debit_mg)  as debitMg,
-                SUM(credit_mg) as creditMg,
-                SUM(debit_mg) - SUM(credit_mg) as balanceMg
+                SUM(debit_ug)  as debitUg,
+                SUM(credit_ug) as creditUg,
+                SUM(debit_ug) - SUM(credit_ug) as balanceUg
          FROM metal_ledger GROUP BY category, stamp ORDER BY category, stamp`,
       )
       .all(),

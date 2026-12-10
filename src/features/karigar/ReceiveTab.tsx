@@ -1,9 +1,10 @@
 /* Receive slip — ported to v2 primitives. */
+import { UG_PER_GRAM } from '@shared/weight';
 
 import { useEffect, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { gramsToMg, caratToMg, rupeesToPaise } from '@/lib/format';
+import { gramsToUg, caratToUg, rupeesToPaise } from '@/lib/format';
 import type { Karigar, Item } from '@shared/ipc';
 import {
   Sheet, Button, Field, Rupee, Weight, Pill, Progress, Empty,
@@ -71,8 +72,8 @@ export function ReceiveTab() {
           category: l.category,
           stamp: l.category === 'gold' || l.category === 'silver' ? l.stamp : '',
           qty: Math.round(l.qty),
-          weightMg:  l.unit === 'ct' ? caratToMg(l.weight)  : gramsToMg(l.weight),
-          wastageMg: l.unit === 'ct' ? caratToMg(l.wastage) : gramsToMg(l.wastage),
+          weightUg:  l.unit === 'ct' ? caratToUg(l.weight)  : gramsToUg(l.weight),
+          wastageUg: l.unit === 'ct' ? caratToUg(l.wastage) : gramsToUg(l.wastage),
           note: l.note,
         })),
       };
@@ -121,7 +122,7 @@ export function ReceiveTab() {
               <option value="">— none —</option>
               {openIssues.map((i) => (
                 <option key={i.id} value={i.id}>
-                  {i.slipNo} · {((i.totalMg ?? 0) / 1000).toFixed(3)} g
+                  {i.slipNo} · {((i.totalUg ?? 0) / UG_PER_GRAM).toFixed(3)} g
                 </option>
               ))}
             </select>
@@ -301,8 +302,8 @@ export function ReceiveTab() {
                       {new Date(r.ts * 1000).toLocaleString('en-IN')}
                     </td>
                     <td>{r.karigarName}</td>
-                    <td className="num"><Weight mg={r.totalReceivedMg ?? 0} /></td>
-                    <td className="num"><Weight mg={r.totalWastageMg ?? 0} /></td>
+                    <td className="num"><Weight ug={r.totalReceivedUg ?? 0} /></td>
+                    <td className="num"><Weight ug={r.totalWastageUg ?? 0} /></td>
                     <td className="num"><Rupee paise={r.labourPaise} /></td>
                   </tr>
                 ))}
