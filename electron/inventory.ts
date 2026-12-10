@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { fineWeightUg } from '../shared/purity';
-import type { PurchaseBillInput, ConvertInput, MoveStatusInput, Piece } from '../shared/inventory';
+import type { PurchaseBillInput, ConvertInput, MoveStatusInput, AuditInput, Piece } from '../shared/inventory';
 import { camelize } from './mappers';
 import { tagCode } from './tagcode';
 
@@ -190,6 +190,45 @@ export function reverseConvert(db: Database.Database, pieceId: number, actor = '
 export function pieceByTag(db: Database.Database, tagCode: string): Piece | null {
   const row = db.prepare('SELECT * FROM pieces WHERE tag_code = ?').get(tagCode);
   return row ? camelize<Piece>(row) : null;
+}
+
+// Physical audit (read-only): in_stock AND active pieces whose tag was not scanned. Sold/repair/damaged/missing
+// and inactive (melted) pieces are never expected on the shelf, so they are never reported.
+export function auditRun(db: Database.Database, input: AuditInput): { missing: Piece[] } {
+  const seen = new Set(input.seenTagCodes);
+  const rows = db.prepare(`SELECT * FROM pieces WHERE status = 'in_stock' AND active = 1 ORDER BY id`).all();
+  return { missing: rows.map((r) => camelize<Piece>(r)).filter((p) => !seen.has(p.tagCode)) };
+}
+
+// Confirm missing: all-or-nothing. Any ineligible id (not in_stock+active, unknown, or duplicated) throws and
+// rolls the whole txn back, so a stale confirm never half-applies. The only path to status 'missing'.
+export function auditConfirmMissing(db: Database.Database, pieceIds: number[], actor = 'system'): { movedIds: number[] } {
+  return db.transaction(() => {
+    const get = db.prepare('SELECT * FROM pieces WHERE id = ?');
+    const upd = db.prepare(
+      `UPDATE pieces SET status = 'missing', status_ref_type = 'audit', status_ref_id = NULL, updated_at = unixepoch() WHERE id = ?`,
+    );
+    const led = db.prepare(
+      `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+       VALUES (?, ?, NULL, ?, 'audit_missing', ?, ?, ?, ?)`,
+    );
+    const log = db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'piece', ?, 'audit_missing', ?, ?)`);
+    const movedIds: number[] = [];
+    for (const id of pieceIds) {
+      const p = get.get(id) as
+        | { id: number; item_id: number; tag_code: string; status: string; active: number; gross_wt_ug: number; qty: number }
+        | undefined;
+      if (!p) throw new Error(`piece ${id} not found`);
+      if (p.status !== 'in_stock' || p.active !== 1) {
+        throw new Error(`piece ${p.tag_code} cannot be marked missing (status ${p.status}, active ${p.active})`);
+      }
+      upd.run(id);
+      led.run(actor, p.item_id, id, id, -p.gross_wt_ug, -p.qty, `${p.tag_code} audit missing`);
+      log.run(actor, id, JSON.stringify({ status: 'in_stock' }), JSON.stringify({ status: 'missing' }));
+      movedIds.push(id);
+    }
+    return { movedIds };
+  })();
 }
 
 // Status move: allowed matrix is explicit; everything else throws.

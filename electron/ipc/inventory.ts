@@ -2,9 +2,9 @@ import type { IpcMain } from 'electron';
 import { z } from 'zod';
 import { getDb } from '../db';
 import { currentActor } from '../auth';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus } from '../inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing } from '../inventory';
 import { CH } from '../../shared/ipc';
-import { PurchaseBillInput, ConvertInput, MoveStatusInput } from '../../shared/inventory';
+import { PurchaseBillInput, ConvertInput, MoveStatusInput, AuditInput, AuditConfirmInput } from '../../shared/inventory';
 import { on } from './_shared';
 
 export function register(ipc: IpcMain): void {
@@ -13,4 +13,6 @@ export function register(ipc: IpcMain): void {
   on(ipc, CH.reverseConvert, z.object({ pieceId: z.number().int().positive() }), (p) => reverseConvert(getDb(), p.pieceId, currentActor()));
   on(ipc, CH.pieceByTag, z.object({ tagCode: z.string().min(1).max(60) }), (p) => pieceByTag(getDb(), p.tagCode));
   on(ipc, CH.moveStatus, MoveStatusInput, (p) => moveStatus(getDb(), p, currentActor()));
+  on(ipc, CH.auditRun, AuditInput, (p) => auditRun(getDb(), p));
+  on(ipc, CH.auditConfirm, AuditConfirmInput, (p) => auditConfirmMissing(getDb(), p.pieceIds, currentActor()));
 }

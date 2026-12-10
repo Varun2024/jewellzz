@@ -117,5 +117,6 @@ export const CH = {
   pieceByTag: 'pieces.byTag',
   moveStatus: 'pieces.moveStatus',
   auditRun: 'audit.run',
+  auditConfirm: 'audit.confirm',
   stockBalance: 'stock.balance',
 } as const;

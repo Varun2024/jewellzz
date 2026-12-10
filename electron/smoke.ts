@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase, computeLine } from './txn';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus } from './inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing } from './inventory';
 import { tagCode } from './tagcode';
 import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
 import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';
@@ -1072,6 +1072,58 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       reverseConvert(db, e);
       if (!rejects(e, 'repair')) throw new Error('move on active=0 piece not rejected');
       return 'repair round-trip nets 0, damage -gross, sold/missing/damaged-back/inactive rejected';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('inventory: audit returns only unscanned in_stock pieces; confirm-missing guarded + ledgered', () => {
+    const itemId = mk(`SM-AU-${run}`, `Smoke Audit ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 9000000, 9000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      const d = (gross: number) => ({
+        itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const { pieceIds } = convertLot(db, { lotId, pieces: [d(3_000_000), d(2_000_000), d(1_000_000), d(500_000)] });
+      const [a, b, c, dd] = pieceIds;
+      db.prepare(`UPDATE pieces SET status = 'sold' WHERE id = ?`).run(dd);
+      const tag = (id: number) => (db.prepare('SELECT tag_code FROM pieces WHERE id = ?').get(id) as any).tag_code as string;
+      // the real DB may hold other pieces: scope the assertion to this run's item
+      const mine = (r: { missing: { itemId: number; id: number }[] }) => r.missing.filter((p) => p.itemId === itemId).map((p) => p.id);
+
+      const r = mine(auditRun(db, { seenTagCodes: [tag(a), tag(b)] }));
+      if (r.length !== 1 || r[0] !== c) throw new Error(`audit returned ${JSON.stringify(r)}, expected only [${c}]`);
+      if (r.includes(dd)) throw new Error('audit returned the sold piece');
+
+      const ledN = () => (db.prepare('SELECT COUNT(*) n FROM stock_ledger WHERE item_id = ?').get(itemId) as any).n as number;
+      const n0 = ledN();
+      let badSold = false;
+      try { auditConfirmMissing(db, [dd]); } catch { badSold = true; }
+      let mixed = false;
+      try { auditConfirmMissing(db, [c, dd]); } catch { mixed = true; }
+      const cStatus = () => (db.prepare('SELECT status FROM pieces WHERE id = ?').get(c) as any).status;
+      if (!badSold || !mixed || cStatus() !== 'in_stock' || ledN() !== n0) throw new Error('ineligible confirm not rejected atomically');
+
+      const res = auditConfirmMissing(db, [c]);
+      const row = db.prepare(`SELECT status, status_ref_type FROM pieces WHERE id = ?`).get(c) as any;
+      const led = db.prepare(`SELECT delta_wt_ug, delta_qty FROM stock_ledger WHERE ref_type = 'audit_missing' AND piece_id = ?`).all(c) as any[];
+      if (res.movedIds[0] !== c || row.status !== 'missing' || row.status_ref_type !== 'audit') throw new Error('confirm did not mark missing');
+      if (led.length !== 1 || led[0].delta_wt_ug !== -1_000_000 || led[0].delta_qty !== -1) throw new Error(`audit ledger ${JSON.stringify(led)}`);
+      if (mine(auditRun(db, { seenTagCodes: [tag(a), tag(b)] })).length !== 0) throw new Error('audit still returns missing piece');
+      let again = false;
+      try { auditConfirmMissing(db, [c]); } catch { again = true; }
+      if (!again) throw new Error('re-confirm of missing piece not rejected');
+      return 'audit returned only unscanned in_stock piece (sold never), confirm -> missing + ledger -1g/-1, sold/missing/mixed confirms rejected';
     } finally {
       db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
       db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);

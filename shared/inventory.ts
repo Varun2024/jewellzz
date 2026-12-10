@@ -72,6 +72,9 @@ export type MoveStatusInput = z.infer<typeof MoveStatusInput>;
 export const AuditInput = z.object({ seenTagCodes: z.array(z.string().min(1)) });
 export type AuditInput = z.infer<typeof AuditInput>;
 
+export const AuditConfirmInput = z.object({ pieceIds: z.array(z.number().int().positive()).min(1) });
+export type AuditConfirmInput = z.infer<typeof AuditConfirmInput>;
+
 export type Piece = {
   id: number; itemId: number; sourceLotId: number | null; tagCode: string; kind: 'single' | 'pair'; qty: number;
   stamp: string | null; grossWtUg: number; lessWtUg: number; netWtUg: number; panniWtUg: number; fineWtUg: number;
