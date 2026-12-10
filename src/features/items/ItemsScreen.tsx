@@ -24,7 +24,7 @@ const EMPTY: Form = {
 const CATEGORIES = ['gold', 'silver', 'stone', 'artificial'] as const;
 const UNITS = ['gms', 'carat', 'pcs'] as const;
 const MODES = ['pct', 'per_gram', 'per_pcs'] as const;
-const STAMPS: Record<string, readonly string[]> = {
+export const STAMPS: Record<string, readonly string[]> = {
   gold: ['24k', '22k', '20k', '18k'],
   silver: ['925', '999'],
 };
