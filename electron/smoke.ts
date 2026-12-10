@@ -756,12 +756,12 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       db.prepare(
         `INSERT INTO stock_lots (item_id, purchase_bill_id, stamp, received_wt_ug, remaining_wt_ug,
                                  panni_wt_ug, fine_wt_ug, purchase_date, purchase_bhav_paise, status)
-         SELECT id, NULL, COALESCE(stamp, ''), stock_wt_ug, stock_wt_ug, 0, 0, created_at, 0, 'available'
+         SELECT id, NULL, COALESCE(stamp, ''), MAX(stock_wt_ug, 0), MAX(stock_wt_ug, 0), 0, 0, created_at, 0, 'available'
          FROM items WHERE id = ? AND (stock_wt_ug > 0 OR stock_qty > 0)`,
       ).run(itemId);
       db.prepare(
         `INSERT INTO stock_ledger (ts, actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
-         SELECT unixepoch(), 'system', l.item_id, l.id, NULL, 'adjust', 0, i.stock_wt_ug, i.stock_qty, 'opening stock'
+         SELECT unixepoch(), 'system', l.item_id, l.id, NULL, 'adjust', NULL, MAX(i.stock_wt_ug, 0), i.stock_qty, 'opening stock'
          FROM stock_lots l JOIN items i ON i.id = l.item_id
          WHERE l.item_id = ? AND l.purchase_bill_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM stock_ledger s WHERE s.lot_id = l.id)`,
