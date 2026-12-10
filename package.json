@@ -17,7 +17,8 @@
     "seed": "tsx scripts/seed.ts",
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",
-    "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
+    "test": "tsx --test electron/**/*.test.ts"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.7",
@@ -28,6 +29,45 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zod": "^3.23.8"
+  },
+  "build": {
+    "appId": "com.jewelzz.app",
+    "productName": "Jewelzz",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json",
+      "!**/*.map",
+      "!**/*.ts"
+    ],
+    "extraResources": [
+      { "from": "db/migrations", "to": "db/migrations", "filter": ["**/*.sql"] }
+    ],
+    "asarUnpack": [
+      "**/*.node",
+      "**/better-sqlite3/**"
+    ],
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "artifactName": "${productName}-${version}-setup-${arch}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable-${arch}.${ext}"
+    }
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",

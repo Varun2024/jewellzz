@@ -17,13 +17,13 @@ type LineComp = {
   totalPaise: number;
 };
 
-function mgPerUnit(unit: string): number {
+export function mgPerUnit(unit: string): number {
   if (unit === 'gms') return 1000;
   if (unit === 'carat') return 200;
   return 0; // pcs — no weight math
 }
 
-function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: boolean): LineComp {
+export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: boolean): LineComp {
   let metal: number;
   if (l.unit === 'pcs') {
     metal = Math.round(l.qty * l.ratePaise);
@@ -54,7 +54,7 @@ function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: boolean):
   };
 }
 
-function applyCharge(mode: string, value: number, metalPaise: number, weightMg: number, qty: number): number {
+export function applyCharge(mode: string, value: number, metalPaise: number, weightMg: number, qty: number): number {
   if (mode === 'pct') return Math.round((metalPaise * value) / GST_BP_DIV);
   if (mode === 'per_gram') return Math.round((value * weightMg) / 1000);
   if (mode === 'per_pcs') return value * qty;
