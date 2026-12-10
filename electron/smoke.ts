@@ -785,37 +785,39 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
 
   await step('inventory: purchase bill -> lots + fine weight', () => {
     const itemId = mk(`SM-IB-${run}`, `Smoke Bill Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const silverId = mk(`SM-IS-${run}`, `Smoke Bill Silver ${run}`, 'silver', 'gms', '925', 'per_gram', 0, 'per_gram', 0);
     let billId = 0;
     try {
       const now = Math.floor(Date.now() / 1000);
       const lines = [
         { itemId, stamp: '22k', receivedWtUg: 10_000_001, panniWtUg: 100_001, purchaseDate: now, purchaseBhavPaise: 700_000 },
         { itemId, stamp: '22k', receivedWtUg: 5_000_003, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 700_000 },
+        { itemId: silverId, stamp: '925', receivedWtUg: 20_000_007, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 7_800 },
       ];
       const r = postPurchaseBill(db, { partyId: supplierId, billNo: `SB-${run}`, docType: 'gst', billDate: now, lines });
       billId = r.billId;
-      if (r.lotIds.length !== 2) throw new Error(`expected 2 lots, got ${r.lotIds.length}`);
+      if (r.lotIds.length !== 3) throw new Error(`expected 3 lots, got ${r.lotIds.length}`);
       const lots = db.prepare(`SELECT * FROM stock_lots WHERE purchase_bill_id = ? ORDER BY id`).all(billId) as any[];
       lines.forEach((l, i) => {
-        const want = Math.round(((l.receivedWtUg - l.panniWtUg) * 9166) / 10000);
+        const want = Math.round(((l.receivedWtUg - l.panniWtUg) * (l.stamp === '925' ? 9250 : 9166)) / 10000);
         if (lots[i].fine_wt_ug !== want) throw new Error(`lot ${i} fine ${lots[i].fine_wt_ug} != ${want}`);
         if (lots[i].remaining_wt_ug !== l.receivedWtUg || lots[i].status !== 'available') throw new Error(`lot ${i} bad remaining/status`);
       });
       const led = db.prepare(`SELECT * FROM stock_ledger WHERE ref_type = 'purchase' AND ref_id = ?`).all(billId) as any[];
       const sum = led.reduce((a, x) => a + x.delta_wt_ug, 0);
-      if (led.length !== 2 || sum !== 15_000_004) throw new Error(`ledger rows=${led.length} sum=${sum}`);
+      if (led.length !== 3 || sum !== 35_000_011) throw new Error(`ledger rows=${led.length} sum=${sum}`);
       let rolled = false;
       try { postPurchaseBill(db, { partyId: supplierId, billNo: `SB2-${run}`, docType: 'gst', billDate: now, lines: [{ ...lines[0], stamp: null }] }); }
       catch { rolled = true; }
       const leaked = db.prepare(`SELECT COUNT(*) c FROM purchase_bills WHERE bill_no = ?`).get(`SB2-${run}`) as any;
       if (!rolled || leaked.c !== 0) throw new Error('empty-stamp gold line was not rejected/rolled back');
-      return `2 lots, fine ok, ledger sum ${sum}`;
+      return `3 lots (2 gold, 1 silver 925), fine ok, ledger sum ${sum}`;
     } finally {
       db.prepare('DELETE FROM audit_log WHERE entity = ? AND entity_id = ?').run('purchase_bill', billId);
-      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
-      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id IN (?, ?)').run(itemId, silverId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id IN (?, ?)').run(itemId, silverId);
       db.prepare('DELETE FROM purchase_bills WHERE party_id = ? AND bill_no LIKE ?').run(supplierId, `%${run}`);
-      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id IN (?, ?)').run(itemId, silverId);
     }
   });
 

@@ -17,6 +17,8 @@ const SILVER_BP: Record<string, number> = {
   '80': 8000,
   '92.5': 9250,
   '99.99': 9999,
+  '925': 9250,
+  '999': 9990,
 };
 
 export function purityFactorBp(category: string, stamp: string): number {

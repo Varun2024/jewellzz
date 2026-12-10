@@ -21,6 +21,8 @@ test('purityFactorBp maps silver stamps to basis points', () => {
   assert.equal(purityFactorBp('silver', '80'), 8000);
   assert.equal(purityFactorBp('silver', '92.5'), 9250);
   assert.equal(purityFactorBp('silver', '99.99'), 9999);
+  assert.equal(purityFactorBp('silver', '925'), 9250);
+  assert.equal(purityFactorBp('silver', '999'), 9990);
 });
 
 test('purityFactorBp returns 0 for unknown stamps and non-metal categories', () => {
