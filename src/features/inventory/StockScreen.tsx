@@ -7,12 +7,13 @@ import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation, errText } from '@/lib/useAsync';
 import { CategoryBadge } from '@/components/CategoryBadge';
 import type { Piece, OpenLot } from '@shared/inventory';
-import { Sheet, Button, Field, Weight, Progress, Empty, Pill, Tabs, InlineAlert, toast } from '@/components/ui';
+import { Sheet, Button, Field, Num, Weight, Progress, Empty, Pill, Tabs, InlineAlert, toast } from '@/components/ui';
 
 type Design = {
   id: number; sku: string; name: string;
   category: 'gold' | 'silver' | 'stone' | 'artificial';
   stamp: string | null; primaryPhoto: string | null;
+  stockQty: number; stockWtUg: number;
 };
 type Status = Piece['status'];
 
@@ -49,30 +50,35 @@ function Register() {
 
   return (
     <>
-      <input className="input" placeholder="search name, SKU, or tag…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="input" placeholder="search name or SKU" value={q} onChange={(e) => setQ(e.target.value)} />
       {designs.error && <InlineAlert message={designs.error} onDismiss={() => designs.reload()} />}
       <Sheet title="Designs" flush>
         {designs.loading ? <div style={{ padding: 12 }}><Progress /></div>
           : (designs.data?.length ?? 0) === 0 ? <Empty mark="case" title="No designs match" />
           : (
             <table className="table">
-              <colgroup><col width="64" /><col width="130" /><col /><col width="180" /></colgroup>
-              <thead><tr><th></th><th>SKU</th><th>Name</th><th>Category</th></tr></thead>
+              <colgroup><col width="64" /><col width="130" /><col /><col width="180" /><col width="80" /><col width="140" /></colgroup>
+              <thead><tr><th></th><th>SKU</th><th>Name</th><th>Category</th><th className="num">Qty</th><th className="num">Weight</th></tr></thead>
               <tbody>
                 {(designs.data ?? []).map((d) => (
                   <Fragment key={d.id}>
-                    <tr onClick={() => setOpenId(openId === d.id ? null : d.id)} style={{ cursor: 'pointer' }}>
+                    <tr>
                       <td>
                         {d.primaryPhoto
                           ? <img src={`photo://${d.primaryPhoto}`} alt={d.name} width={40} height={40} style={{ objectFit: 'cover', borderRadius: 'var(--radius-1)' }} />
                           : <ImageSquare size={28} weight="thin" color="var(--border-strong)" />}
                       </td>
                       <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-sm)' }}>{d.sku}</td>
-                      <td>{d.name}</td>
+                      <td>
+                        <button type="button" className="btn" aria-expanded={openId === d.id}
+                          onClick={() => setOpenId(openId === d.id ? null : d.id)}>{d.name}</button>
+                      </td>
                       <td><CategoryBadge category={d.category} stamp={d.stamp} size="md" /></td>
+                      <td className="num"><Num value={d.stockQty} /></td>
+                      <td className="num"><Weight ug={d.stockWtUg} fractionDigits={5} /></td>
                     </tr>
                     {openId === d.id && (
-                      <tr><td colSpan={4}><DesignDetail itemId={d.id} /></td></tr>
+                      <tr><td colSpan={6}><DesignDetail itemId={d.id} /></td></tr>
                     )}
                   </Fragment>
                 ))}
@@ -169,13 +175,14 @@ function Audit() {
     try {
       const r = await run.run(seen);
       setMissing(r.missing);
-      setPicked(new Set(r.missing.map((p) => p.id)));
+      setPicked(new Set()); // missing is terminal: operator must tick each piece
     } catch { /* surfaced */ }
   }
 
   async function confirmMissing() {
     const ids = Array.from(picked);
     if (ids.length === 0) return;
+    if (!window.confirm(`Mark ${ids.length} piece(s) missing? This cannot be undone.`)) return;
     try {
       const r = await confirm.run(ids);
       toast.success(`${r.movedIds.length} piece(s) marked missing`);
@@ -231,7 +238,8 @@ function Audit() {
                   ))}
                 </tbody>
               </table>
-              <div style={{ padding: 'var(--s3)' }}>
+              <div style={{ padding: 'var(--s3)', display: 'flex', gap: 'var(--s2)' }}>
+                <Button onClick={() => setPicked(new Set(missing.map((p) => p.id)))}>Select all</Button>
                 <Button variant="primary" onClick={confirmMissing} disabled={confirm.loading || picked.size === 0}>
                   {confirm.loading ? 'Confirming…' : `Confirm ${picked.size} missing`}
                 </Button>
