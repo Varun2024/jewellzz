@@ -3,11 +3,12 @@
 import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useMutation, useAsync } from '@/lib/useAsync';
+import type { AgeingRow } from '@shared/inventory';
 import {
-  Sheet, Button, Tabs, Field, Rupee, Pill, Progress, Empty,
+  Sheet, Button, Tabs, Field, Rupee, Pill, Progress, Empty, Weight, InlineAlert,
 } from '@/components/ui';
 
-type Tab = 'registers' | 'gstr1' | 'gstr3b' | 'hsn';
+type Tab = 'registers' | 'gstr1' | 'gstr3b' | 'hsn' | 'ageing';
 
 function toTs(v: string): number | undefined {
   if (!v) return undefined;
@@ -32,6 +33,7 @@ export function ReportsScreen() {
             { value: 'gstr1',     label: 'GSTR-1' },
             { value: 'gstr3b',    label: 'GSTR-3B' },
             { value: 'hsn',       label: 'HSN summary' },
+            { value: 'ageing',    label: 'Stock ageing' },
           ]}
         />
 
@@ -46,6 +48,7 @@ export function ReportsScreen() {
           {tab === 'gstr1'     && <Gstr1Tab     range={range} />}
           {tab === 'gstr3b'    && <Gstr3bTab    range={range} />}
           {tab === 'hsn'       && <HsnTab       range={range} />}
+          {tab === 'ageing'    && <AgeingTab />}
         </div>
       </div>
     </div>
@@ -322,6 +325,86 @@ function HsnTab({ range }: { range: any }) {
   );
 }
 
+/* ------------------------- Stock ageing ------------------------ */
+function AgeingTab() {
+  const view = useAsync<AgeingRow[]>(() => invoke(CH.ageingReport, null), []);
+  const csv  = useMutation<any, { path: string }>(() => invoke(CH.ageingCsv, null));
+  const [msg, setMsg] = useState('');
+  async function download() {
+    setMsg('');
+    try { const r = await csv.run(undefined); setMsg(r.path); } catch { /* surfaced */ }
+  }
+  const rows = view.data ?? [];
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.bucket, (counts.get(r.bucket) ?? 0) + 1);
+
+  return (
+    <Sheet
+      title="Stock ageing · bhav history"
+      action={
+        <Button variant="primary" onClick={download} disabled={csv.loading}>
+          {csv.loading ? 'Exporting…' : 'Export CSV'}
+        </Button>
+      }
+      flush
+    >
+      {csv.error  && <div style={{ padding: 12 }}><InlineAlert message={csv.error}  onDismiss={csv.clearError} /></div>}
+      {view.error && <div style={{ padding: 12 }}><InlineAlert message={view.error} onDismiss={() => view.reload()} /></div>}
+      {msg && <SavedBanner path={msg} />}
+      {view.loading ? <div style={{ padding: 16 }}><LoadingState label="computing ageing…" /></div> : rows.length === 0 ? (
+        <Empty mark="bell" title="No stock on hand" />
+      ) : (
+        <>
+          <div style={{
+            padding: 'var(--s3) var(--container-pad)',
+            borderBottom: '1px solid var(--border)',
+            fontSize: 'var(--t-sm)', color: 'var(--text-mute)',
+            display: 'flex', gap: 8, alignItems: 'center',
+          }}>
+            <span>{rows.length} rows</span>
+            {[...counts].map(([b, n]) => <Pill key={b}>{b}d {n}</Pill>)}
+            <span style={{ marginLeft: 'auto' }}>age counted from the date metal entered stock</span>
+          </div>
+          <table className="table">
+            <thead>
+              <tr>
+                <th style={{ width: 60 }}>Kind</th>
+                <th style={{ width: 130 }}>Ref</th>
+                <th>Item</th>
+                <th style={{ width: 70 }}>Stamp</th>
+                <th className="num" style={{ width: 120 }}>Weight</th>
+                <th className="num" style={{ width: 120 }}>Fine</th>
+                <th style={{ width: 110 }}>Purchased</th>
+                <th className="num" style={{ width: 120 }}>Bhav / g</th>
+                <th className="num" style={{ width: 80 }}>Age (d)</th>
+                <th style={{ width: 90 }}>Bucket</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={`${r.kind}-${r.refId}`}>
+                  <td><Pill tone={r.kind === 'lot' ? 'accent' : 'default'}>{r.kind}</Pill></td>
+                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-sm)' }}>{r.ref}</td>
+                  <td>{r.itemName}</td>
+                  <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-mute)' }}>{r.stamp ?? '—'}</td>
+                  <td className="num"><Weight ug={r.wtUg} fractionDigits={5} /></td>
+                  <td className="num"><Weight ug={r.fineWtUg} fractionDigits={5} /></td>
+                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>
+                    {new Date(r.purchaseDate * 1000).toLocaleDateString('en-IN')}
+                  </td>
+                  <td className="num">{r.bhavPaise ? <Rupee paise={r.bhavPaise} /> : '—'}</td>
+                  <td className="num">{r.ageDays}</td>
+                  <td>{r.bucket}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
 /* ----------------------------- bits -------------------------- */
 
 function LoadingState({ label }: { label: string }) {
@@ -331,14 +414,6 @@ function LoadingState({ label }: { label: string }) {
       <div style={{ marginTop: 8, fontSize: 'var(--t-sm)', color: 'var(--text-mute)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
         {label}
       </div>
-    </div>
-  );
-}
-function InlineAlert({ message, onDismiss }: { message: string; onDismiss?: () => void }) {
-  return (
-    <div className="alert">
-      <span style={{ whiteSpace: 'pre-wrap' }}>{message}</span>
-      {onDismiss && <button className="alert__dismiss" onClick={onDismiss} aria-label="dismiss">×</button>}
     </div>
   );
 }

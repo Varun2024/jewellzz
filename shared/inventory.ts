@@ -89,3 +89,17 @@ export type OpenLot = {
   id: number; itemId: number; stamp: string | null; remainingWtUg: number; receivedWtUg: number;
   purchaseDate: number; itemName: string; itemSku: string;
 };
+
+// Age buckets in whole days since inflow (purchase_date). Upper bound inclusive; last is open-ended.
+export const AGEING_BUCKETS = [
+  { label: '0-30', maxDays: 30 },
+  { label: '31-90', maxDays: 90 },
+  { label: '91-180', maxDays: 180 },
+  { label: '180+', maxDays: Number.POSITIVE_INFINITY },
+] as const;
+
+export type AgeingRow = {
+  kind: 'lot' | 'piece'; refId: number; ref: string; itemId: number; itemName: string;
+  stamp: string | null; wtUg: number; fineWtUg: number; qty: number;
+  purchaseDate: number; bhavPaise: number; ageDays: number; bucket: string;
+};

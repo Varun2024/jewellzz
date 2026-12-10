@@ -3,6 +3,7 @@ import { getDb } from './db';
 import { postSale, postPurchase, computeLine } from './txn';
 import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance } from './inventory';
 import { tagCode } from './tagcode';
+import { computeAgeing } from './ageing';
 import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
 import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';
 import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refining';
@@ -1178,6 +1179,42 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
       db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
       db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('ageing: backdated lot + carved piece report correct bucket, age from inflow, recorded bhav', () => {
+    const itemId = mk(`SM-AG-${run}`, `Smoke Ageing ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const DAY = 86_400;
+      const lot = (daysAgo: number, bhav: number) => Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise)
+         VALUES (?, '22k', 10000000, 10000000, ?, ?)`,
+      ).run(itemId, now - daysAgo * DAY, bhav).lastInsertRowid);
+      const old = lot(100, 612345);   // 91-180
+      const fresh = lot(5, 650000);   // 0-30
+      const edge = lot(30, 600000);   // boundary: still 0-30
+      const { pieceIds } = convertLot(db, { lotId: old, pieces: [{
+        itemId, kind: 'single', qty: 1, stamp: '22k', grossWtUg: 2_000_000, lessWtUg: 0, netWtUg: 2_000_000, panniWtUg: 0,
+        labourMode: 'pct', labourPurchaseValue: 0, labourSaleValue: 0, wastageMode: 'pct', wastagePurchaseValue: 0, wastageSaleValue: 0,
+      }] });
+      const rows = computeAgeing(db, now).filter((r) => r.itemId === itemId);
+      const lotRow = (id: number) => rows.find((r) => r.kind === 'lot' && r.refId === id)!;
+      const pcs = rows.find((r) => r.kind === 'piece' && r.refId === pieceIds[0])!;
+      const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+      chk('old bucket', lotRow(old).bucket, '91-180'); chk('old age', lotRow(old).ageDays, 100); chk('old bhav', lotRow(old).bhavPaise, 612345);
+      chk('fresh bucket', lotRow(fresh).bucket, '0-30'); chk('fresh bhav', lotRow(fresh).bhavPaise, 650000);
+      chk('edge bucket', lotRow(edge).bucket, '0-30');
+      chk('piece age traces to lot inflow', pcs.ageDays, 100); chk('piece bucket', pcs.bucket, '91-180'); chk('piece bhav', pcs.bhavPaise, 612345);
+      chk('old lot remaining reported', lotRow(old).wtUg, 8_000_000);
+      return 'lot 100d->91-180 bhav 612345; 5d & 30d->0-30; carved piece inherits 100d/bhav';
+    } finally {
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
       db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM items WHERE id = ?').run(itemId);

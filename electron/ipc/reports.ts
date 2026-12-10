@@ -38,4 +38,14 @@ export function register(ipc: IpcMain): void {
     const { writeHsnCsv } = await import('../gst');
     return writeHsnCsv(getDb(), r);
   });
+
+  // read-only report: no audit_log
+  on(ipc, CH.ageingReport, null, async () => {
+    const { computeAgeing } = await import('../ageing');
+    return computeAgeing(getDb());
+  });
+  on(ipc, CH.ageingCsv, null, async () => {
+    const { writeCsvAgeing } = await import('../export');
+    return writeCsvAgeing(getDb());
+  });
 }

@@ -119,4 +119,6 @@ export const CH = {
   auditRun: 'audit.run',
   auditConfirm: 'audit.confirm',
   stockBalance: 'stock.balance',
+  ageingReport: 'report.ageing',
+  ageingCsv: 'report.ageing.csv',
 } as const;
