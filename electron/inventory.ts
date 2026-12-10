@@ -265,6 +265,13 @@ export function moveStatus(db: Database.Database, input: MoveStatusInput, actor 
   })();
 }
 
+// SQL fragment for read handlers (camelCase aliases survive camelize): derived on-hand per item (alias `i`), same semantics as stockBalance.
+// onHandWtUg = lot remaining + in-stock active pieces' gross; onHandQty = physical pieces (SUM(qty), pair = 2).
+export const ON_HAND_SQL = `
+  ((SELECT COALESCE(SUM(remaining_wt_ug), 0) FROM stock_lots WHERE item_id = i.id)
+   + (SELECT COALESCE(SUM(gross_wt_ug), 0) FROM pieces WHERE item_id = i.id AND status = 'in_stock' AND active = 1)) AS onHandWtUg,
+  (SELECT COALESCE(SUM(qty), 0) FROM pieces WHERE item_id = i.id AND status = 'in_stock' AND active = 1) AS onHandQty`;
+
 // Derived balance (replaces dropped items.stock_qty / stock_wt_mg). Read-only.
 // bulkUg: SUM(remaining_wt_ug) over ALL the item's lots (exhausted lots hold 0, so including them is harmless).
 // pieceCount: physical pieces = SUM(qty), NOT COUNT(*): a pair row (qty 2) is two physical pieces, and

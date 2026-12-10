@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase, computeLine } from './txn';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance } from './inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance, ON_HAND_SQL } from './inventory';
+import { catalogGrid } from './photos';
 import { tagCode } from './tagcode';
 import { computeAgeing } from './ageing';
 import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
@@ -1168,6 +1169,62 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       // expected: bulk 10g-6.5g = 3.5g; in-stock = 2g single + 1.5g pair => count 1+2 = 3, weight 3.5g
       if (b.bulkUg !== 3_500_000 || b.pieceCount !== 3 || b.pieceUg !== 3_500_000) throw new Error(`balance ${JSON.stringify(b)}`);
       return 'empty 0/0/0; after carve 6.5g + postSale of 3g piece: bulk 3_500_000, pieces 3 (pair=2), 3_500_000';
+    } finally {
+      for (const id of saleIds) {
+        db.prepare(`DELETE FROM party_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);
+        db.prepare(`DELETE FROM metal_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);
+        db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sales WHERE id = ?').run(id);
+      }
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('inventory: read-side on-hand (catalogGrid + itemsList) == stockBalance across inflow -> convert -> sale', () => {
+    const itemId = mk(`SM-OH-${run}`, `Smoke OnHand ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const saleIds: number[] = [];
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 10000000, 10000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      const d = (gross: number) => ({
+        itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const shown = () => {
+        const g = catalogGrid(db).find((r: any) => r.id === itemId);
+        const l = (db.prepare(`SELECT i.id, ${ON_HAND_SQL} FROM items i WHERE i.id = ?`).get(itemId)) as any;
+        if (!g || g.onHandWtUg !== l.onHandWtUg || g.onHandQty !== l.onHandQty) throw new Error(`grid/list disagree ${JSON.stringify([g, l])}`);
+        return { wt: g.onHandWtUg as number, qty: g.onHandQty as number };
+      };
+      const expectEq = (label: string, wantWt: number, wantQty: number) => {
+        const s = shown(); const b = stockBalance(db, itemId);
+        if (s.wt !== b.bulkUg + b.pieceUg || s.qty !== b.pieceCount) throw new Error(`${label}: shown ${JSON.stringify(s)} != balance ${JSON.stringify(b)}`);
+        if (s.wt !== wantWt || s.qty !== wantQty) throw new Error(`${label}: shown ${JSON.stringify(s)} want ${wantWt}/${wantQty}`);
+      };
+      expectEq('after inflow', 10_000_000, 0);
+      const { pieceIds } = convertLot(db, { lotId, pieces: [d(3_000_000), d(2_000_000)] });
+      expectEq('after convert', 10_000_000, 2);
+      const res = postSale(db, {
+        partyId: customerId, notes: 'smoke onhand sale', discountPaise: 0, roundOffPaise: 0, payments: [],
+        lines: [{
+          itemId, description: 'Smoke onhand ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+          qty: 1, weightUg: 3_000_000, ratePaise: 600000,
+          makingMode: 'pct' as const, makingValue: 1000, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300,
+          pieceId: pieceIds[0],
+        }],
+      });
+      saleIds.push(res.id);
+      expectEq('after sale', 7_000_000, 1);
+      return 'catalogGrid == itemsList == stockBalance: inflow 10g/0, convert 10g/2, sell 3g piece 7g/1';
     } finally {
       for (const id of saleIds) {
         db.prepare(`DELETE FROM party_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);

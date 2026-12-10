@@ -4,11 +4,12 @@ import { getDb } from '../db';
 import { currentActor } from '../auth';
 import { CH, ItemInput, StockAdjustInput, type Item } from '../../shared/ipc';
 import { camelize } from '../mappers';
+import { ON_HAND_SQL } from '../inventory';
 import { on, audit } from './_shared';
 
 export function register(ipc: IpcMain): void {
   on(ipc, CH.itemsList, null, () =>
-    getDb().prepare('SELECT * FROM items ORDER BY name').all().map((r) => camelize<Item>(r)),
+    getDb().prepare(`SELECT i.*, ${ON_HAND_SQL} FROM items i ORDER BY i.name`).all().map((r) => camelize<Item>(r)),
   );
 
   on(ipc, CH.itemsCreate, ItemInput, (p) => {

@@ -13,7 +13,7 @@ type Design = {
   id: number; sku: string; name: string;
   category: 'gold' | 'silver' | 'stone' | 'artificial';
   stamp: string | null; primaryPhoto: string | null;
-  stockQty: number; stockWtUg: number;
+  onHandQty: number; onHandWtUg: number;
 };
 type Status = Piece['status'];
 
@@ -74,8 +74,8 @@ function Register() {
                           onClick={() => setOpenId(openId === d.id ? null : d.id)}>{d.name}</button>
                       </td>
                       <td><CategoryBadge category={d.category} stamp={d.stamp} size="md" /></td>
-                      <td className="num"><Num value={d.stockQty} /></td>
-                      <td className="num"><Weight ug={d.stockWtUg} fractionDigits={5} /></td>
+                      <td className="num"><Num value={d.onHandQty} /></td>
+                      <td className="num"><Weight ug={d.onHandWtUg} fractionDigits={5} /></td>
                     </tr>
                     {openId === d.id && (
                       <tr><td colSpan={6}><DesignDetail itemId={d.id} /></td></tr>

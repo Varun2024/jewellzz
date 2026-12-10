@@ -247,10 +247,10 @@ type CaseSummary = { gold: number; silver: number; stoneCarat: number; artificia
 function summarizeCase(items: Item[]): CaseSummary {
   const acc: CaseSummary = { gold: 0, silver: 0, stoneCarat: 0, artificialPcs: 0 };
   for (const it of items) {
-    if (it.category === 'gold')            acc.gold         += it.stockWtUg;
-    else if (it.category === 'silver')     acc.silver       += it.stockWtUg;
-    else if (it.category === 'stone')      acc.stoneCarat   += it.stockWtUg;
-    else if (it.category === 'artificial') acc.artificialPcs += it.stockQty;
+    if (it.category === 'gold')            acc.gold         += it.onHandWtUg;
+    else if (it.category === 'silver')     acc.silver       += it.onHandWtUg;
+    else if (it.category === 'stone')      acc.stoneCarat   += it.onHandWtUg;
+    else if (it.category === 'artificial') acc.artificialPcs += it.onHandQty;
   }
   return acc;
 }

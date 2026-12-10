@@ -48,6 +48,8 @@ export const Item = z.object({
   wastageSaleValue: z.number().int(),
   stockQty: z.number().int(),
   stockWtUg: z.number().int(),
+  onHandWtUg: z.number().int().default(0),
+  onHandQty: z.number().int().default(0),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });
