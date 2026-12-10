@@ -77,7 +77,7 @@ export function register(ipc: IpcMain): void {
     return db.prepare(
       `SELECT ki.id, ki.slip_no as slipNo, ki.ts, ki.karigar_id as karigarId, k.name as karigarName,
               ki.purpose, ki.notes,
-              (SELECT SUM(weight_mg) FROM karigar_issue_items WHERE issue_id = ki.id) AS totalMg
+              (SELECT SUM(weight_ug) FROM karigar_issue_items WHERE issue_id = ki.id) AS totalUg
        FROM karigar_issues ki JOIN karigars k ON k.id = ki.karigar_id
        ${where} ORDER BY ki.ts DESC LIMIT 200`,
     ).all(...args);
@@ -91,8 +91,8 @@ export function register(ipc: IpcMain): void {
     return db.prepare(
       `SELECT kr.id, kr.slip_no as slipNo, kr.ts, kr.karigar_id as karigarId, k.name as karigarName,
               kr.related_issue_id as relatedIssueId, kr.labour_paise as labourPaise, kr.notes,
-              (SELECT SUM(weight_mg) FROM karigar_receipt_items WHERE receipt_id = kr.id) AS totalReceivedMg,
-              (SELECT SUM(wastage_mg) FROM karigar_receipt_items WHERE receipt_id = kr.id) AS totalWastageMg
+              (SELECT SUM(weight_ug) FROM karigar_receipt_items WHERE receipt_id = kr.id) AS totalReceivedUg,
+              (SELECT SUM(wastage_ug) FROM karigar_receipt_items WHERE receipt_id = kr.id) AS totalWastageUg
        FROM karigar_receipts kr JOIN karigars k ON k.id = kr.karigar_id
        ${where} ORDER BY kr.ts DESC LIMIT 200`,
     ).all(...args);

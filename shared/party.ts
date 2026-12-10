@@ -9,7 +9,7 @@ export const PartyInput = z.object({
   address: z.string().max(500).default(''),
   stateCode: z.string().max(4).default(''),
   openingCash: z.number().int().default(0),      // paise
-  openingMetalMg: z.number().int().default(0),   // milligrams
+  openingMetalUg: z.number().int().default(0),   // micrograms
 });
 export type PartyInput = z.infer<typeof PartyInput>;
 

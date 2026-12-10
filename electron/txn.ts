@@ -77,7 +77,7 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
     for (const p of sale.payments) {
       if (p.kind === 'cash') paidCash += p.amountPaise;
       else if (p.kind === 'bank') paidBank += p.amountPaise;
-      else if (p.kind === 'old_gold') oldGoldValue += Math.round((p.metalWeightMg * p.metalRatePaise) / 1000);
+      else if (p.kind === 'old_gold') oldGoldValue += Math.round((p.metalWeightUg * p.metalRatePaise) / UG_PER_GRAM);
     }
     const balance = total - paidCash - paidBank - oldGoldValue;
 
@@ -106,16 +106,16 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
     // insert lines + update stock + write metal_ledger credits
     const insertLine = db.prepare(
       `INSERT INTO sale_items (sale_id, item_id, description, category, unit, stamp, hsn,
-                               qty, weight_mg, rate_paise,
+                               qty, weight_ug, rate_paise,
                                making_mode, making_value, making_paise,
                                wastage_mode, wastage_value, wastage_paise,
                                taxable_paise, gst_bp, cgst_paise, sgst_paise, igst_paise, total_paise)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const decStock = db.prepare(
-      `UPDATE items SET stock_qty = stock_qty - ?, stock_wt_mg = stock_wt_mg - ?, updated_at = unixepoch()
+      `UPDATE items SET stock_qty = stock_qty - ?, stock_wt_ug = stock_wt_ug - ?, updated_at = unixepoch()
        WHERE id = ?`);
     const insertMetal = db.prepare(
-      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note)
+      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note)
        VALUES (?, 'sale', ?, ?, ?, ?, 0, ?, ?)`);
 
     for (let i = 0; i < sale.lines.length; i++) {
@@ -134,13 +134,13 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
     // sale_payments + cash_ledger + metal_ledger debits (old-gold)
     const insertPay = db.prepare(
       `INSERT INTO sale_payments (sale_id, kind, amount_paise,
-                                  metal_category, metal_stamp, metal_weight_mg, metal_rate_paise, note)
+                                  metal_category, metal_stamp, metal_weight_ug, metal_rate_paise, note)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
     const insertCash = db.prepare(
       `INSERT INTO cash_ledger (ts, ref_type, ref_id, party_id, debit_paise, credit_paise, note)
        VALUES (?, 'sale', ?, ?, ?, 0, ?)`);
     const insertOldMetal = db.prepare(
-      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note)
+      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note)
        VALUES (?, 'sale-old-gold', ?, ?, ?, ?, ?, 0, ?)`);
 
     for (const p of sale.payments) {
@@ -150,9 +150,9 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
       } else if (p.kind === 'bank') {
         insertPay.run(saleRow.id, 'bank', p.amountPaise, null, null, null, null, p.note ?? '');
       } else {
-        const v = Math.round((p.metalWeightMg * p.metalRatePaise) / 1000);
-        insertPay.run(saleRow.id, 'old_gold', v, p.metalCategory, p.metalStamp, p.metalWeightMg, p.metalRatePaise, '');
-        insertOldMetal.run(ts, saleRow.id, sale.partyId, p.metalCategory, p.metalStamp, p.metalWeightMg, `old-gold for ${billNo}`);
+        const v = Math.round((p.metalWeightUg * p.metalRatePaise) / UG_PER_GRAM);
+        insertPay.run(saleRow.id, 'old_gold', v, p.metalCategory, p.metalStamp, p.metalWeightUg, p.metalRatePaise, '');
+        insertOldMetal.run(ts, saleRow.id, sale.partyId, p.metalCategory, p.metalStamp, p.metalWeightUg, `old-gold for ${billNo}`);
       }
     }
 
@@ -202,14 +202,14 @@ export function postPurchase(db: Database.Database, p: PurchaseInput): { id: num
 
     const insertLine = db.prepare(
       `INSERT INTO purchase_items (purchase_id, item_id, description, category, unit, stamp, hsn,
-                                   qty, weight_mg, rate_paise, taxable_paise, gst_bp,
+                                   qty, weight_ug, rate_paise, taxable_paise, gst_bp,
                                    cgst_paise, sgst_paise, igst_paise, total_paise)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const incStock = db.prepare(
-      `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_mg = stock_wt_mg + ?, updated_at = unixepoch()
+      `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_ug = stock_wt_ug + ?, updated_at = unixepoch()
        WHERE id = ?`);
     const insertMetal = db.prepare(
-      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_mg, credit_mg, note)
+      `INSERT INTO metal_ledger (ts, ref_type, ref_id, party_id, category, stamp, debit_ug, credit_ug, note)
        VALUES (?, 'purchase', ?, ?, ?, ?, ?, 0, ?)`);
 
     for (let i = 0; i < p.lines.length; i++) {

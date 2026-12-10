@@ -15,7 +15,7 @@ export const ItemInput = z
     wastageMode: ChargeMode,
     wastageValue: z.number().int().min(0).default(0),
     stockQty: z.number().int().default(0),
-    stockWtMg: z.number().int().default(0),
+    stockWtUg: z.number().int().default(0),
   })
   .refine(
     (v) =>
@@ -39,7 +39,7 @@ export const Item = z.object({
   wastageMode: ChargeMode,
   wastageValue: z.number().int(),
   stockQty: z.number().int(),
-  stockWtMg: z.number().int(),
+  stockWtUg: z.number().int(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });
@@ -48,7 +48,7 @@ export type Item = z.infer<typeof Item>;
 export const StockAdjustInput = z.object({
   itemId: z.number().int(),
   deltaQty: z.number().int().default(0),
-  deltaWtMg: z.number().int().default(0),
+  deltaWtUg: z.number().int().default(0),
   reason: z.string().min(1).max(200),
 });
 export type StockAdjustInput = z.infer<typeof StockAdjustInput>;

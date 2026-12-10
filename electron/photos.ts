@@ -105,7 +105,7 @@ export function catalogGrid(db: Database.Database, opts: { q?: string; collectio
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   return db.prepare(
     `SELECT i.id, i.sku, i.name, i.category, i.stamp, i.unit, i.tags,
-            i.stock_qty as stockQty, i.stock_wt_mg as stockWtMg,
+            i.stock_qty as stockQty, i.stock_wt_ug as stockWtUg,
             (SELECT filename FROM item_photos WHERE item_id = i.id ORDER BY position, id LIMIT 1) AS primaryPhoto,
             (SELECT COUNT(*) FROM item_photos WHERE item_id = i.id) AS photoCount,
             (SELECT GROUP_CONCAT(c.name, ', ') FROM collections c

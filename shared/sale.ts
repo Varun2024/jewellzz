@@ -26,7 +26,7 @@ export const SalePaymentInput = z.discriminatedUnion('kind', [
     kind: z.literal('old_gold'),
     metalCategory: z.enum(['gold', 'silver']),
     metalStamp: z.string().min(1),
-    metalWeightMg: z.number().int().min(0),
+    metalWeightUg: z.number().int().min(0),
     metalRatePaise: z.number().int().min(0), // per gram
   }),
 ]);

@@ -4,8 +4,8 @@
  * numbers inline. If a screen needs a new numeric format, extend a primitive.
  *
  *   <Rupee paise={sale.total} />           →  ₹ 12,34,567.89
- *   <Weight mg={item.weightMg} />          →  12.345 g
- *   <Weight mg={stone.mg} unit="ct" />     →  0.615 ct
+ *   <Weight ug={item.weightUg} />          →  12.345 g
+ *   <Weight ug={stone.ug} unit="ct" />     →  0.615 ct
  *   <Num value={42} />                     →  42     (tabular, mono)
  */
 
@@ -78,25 +78,26 @@ export function Rupee({ paise, signed, glyph = true, className, ...rest }: Rupee
 type WeightUnit = 'g' | 'mg' | 'ct';
 
 export interface WeightProps extends NumBaseProps {
-  mg: number;
+  ug: number;
   unit?: WeightUnit;
   fractionDigits?: number;
 }
 
-// 1 carat = 200 mg (see rules.md — locked constant).
-const MG_PER_CARAT = 200;
+import { UG_PER_GRAM, UG_PER_CARAT } from '@shared/weight';
+
+const UG_PER_MG = 1000;
 
 export function Weight({
-  mg,
+  ug,
   unit = 'g',
   fractionDigits,
   className,
   ...rest
 }: WeightProps) {
   const value =
-    unit === 'g'  ? mg / 1000 :
-    unit === 'ct' ? mg / MG_PER_CARAT :
-                    mg;
+    unit === 'g'  ? ug / UG_PER_GRAM :
+    unit === 'ct' ? ug / UG_PER_CARAT :
+                    ug / UG_PER_MG;
   const dp = fractionDigits ?? (unit === 'mg' ? 0 : 3);
   const fmt = new Intl.NumberFormat('en-IN', {
     minimumFractionDigits: dp,

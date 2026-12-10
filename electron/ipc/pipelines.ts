@@ -36,7 +36,7 @@ export function register(ipc: IpcMain): void {
               a.resolved_at as resolvedAt, a.resolved_sale_id as resolvedSaleId,
               (SELECT COUNT(*) FROM approval_items WHERE approval_id = a.id) as itemCount,
               (SELECT SUM(qty) FROM approval_items WHERE approval_id = a.id) as totalQty,
-              (SELECT SUM(weight_mg) FROM approval_items WHERE approval_id = a.id) as totalMg
+              (SELECT SUM(weight_ug) FROM approval_items WHERE approval_id = a.id) as totalUg
        FROM approvals a JOIN parties p ON p.id = a.party_id
        ${where}
        ORDER BY a.ts DESC LIMIT 200`,
@@ -67,7 +67,7 @@ export function register(ipc: IpcMain): void {
       `SELECT r.id, r.slip_no as slipNo, r.ts, r.party_id as partyId, p.name as partyName,
               r.description, r.customer_material_category as customerMaterialCategory,
               r.customer_material_stamp as customerMaterialStamp,
-              r.customer_material_weight_mg as customerMaterialWeightMg,
+              r.customer_material_weight_ug as customerMaterialWeightUg,
               r.karigar_id as karigarId, k.name as karigarName,
               r.addition_paise as additionPaise, r.labour_paise as labourPaise,
               r.total_paise as totalPaise, r.balance_paise as balancePaise,

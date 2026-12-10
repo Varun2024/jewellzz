@@ -7,7 +7,7 @@ export const ApprovalLine = z.object({
   category: ItemCategory,
   stamp: z.string().nullable(),
   qty: z.number().int().min(0).default(0),
-  weightMg: z.number().int().min(0).default(0),
+  weightUg: z.number().int().min(0).default(0),
   note: z.string().default(''),
 });
 export type ApprovalLine = z.infer<typeof ApprovalLine>;
@@ -33,7 +33,7 @@ export const RepairInput = z.object({
   description: z.string().min(1).max(500),
   customerMaterialCategory: z.enum(['gold', 'silver', 'stone', 'artificial']).optional().nullable(),
   customerMaterialStamp: z.string().optional().nullable(),
-  customerMaterialWeightMg: z.number().int().min(0).default(0),
+  customerMaterialWeightUg: z.number().int().min(0).default(0),
   karigarId: z.number().int().optional().nullable(),
   additionPaise: z.number().int().min(0).default(0),
   labourPaise: z.number().int().min(0).default(0),

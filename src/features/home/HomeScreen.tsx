@@ -41,7 +41,7 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
   );
   const openApprovals = useAsync<any[]>(() => invoke(CH.approvalsList, { status: 'open' }));
   const allOrders = useAsync<any[]>(() => invoke(CH.ordersList, {}));
-  const karigarBalances = useAsync<Array<{ metalBalanceMg: number }>>(() => invoke(CH.karigarBalances));
+  const karigarBalances = useAsync<Array<{ metalBalanceUg: number }>>(() => invoke(CH.karigarBalances));
 
   const au22k = rates.data?.find((r) => r.category === 'gold'   && r.stamp === '22k');
   const ag925 = rates.data?.find((r) => r.category === 'silver' && r.stamp === '925');
@@ -52,7 +52,7 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
   const activeOrders = (allOrders.data ?? []).filter(
     (o) => o.status === 'open' || o.status === 'in_progress' || o.status === 'ready',
   ).length;
-  const karigarsWithMetal = (karigarBalances.data ?? []).filter((k) => k.metalBalanceMg > 0).length;
+  const karigarsWithMetal = (karigarBalances.data ?? []).filter((k) => k.metalBalanceUg > 0).length;
 
   return (
     <div className="ds-v2 mood-book" style={{ padding: 'var(--container-pad)', height: '100%', overflow: 'auto', boxSizing: 'border-box' }}>
@@ -104,9 +104,9 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
               : items.error ? <InlineAlert message={items.error} onDismiss={() => items.reload()} />
               : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
-                  <CaseLine label="Gold"       value={caseSummary.gold       ? <Weight mg={caseSummary.gold} />                   : '—'} />
-                  <CaseLine label="Silver"     value={caseSummary.silver     ? <Weight mg={caseSummary.silver} />                 : '—'} />
-                  <CaseLine label="Stones"     value={caseSummary.stoneCarat ? <Weight mg={caseSummary.stoneCarat} unit="ct" />   : '—'} />
+                  <CaseLine label="Gold"       value={caseSummary.gold       ? <Weight ug={caseSummary.gold} />                   : '—'} />
+                  <CaseLine label="Silver"     value={caseSummary.silver     ? <Weight ug={caseSummary.silver} />                 : '—'} />
+                  <CaseLine label="Stones"     value={caseSummary.stoneCarat ? <Weight ug={caseSummary.stoneCarat} unit="ct" />   : '—'} />
                   <CaseLine
                     label="Artificial"
                     value={caseSummary.artificialPcs
@@ -247,9 +247,9 @@ type CaseSummary = { gold: number; silver: number; stoneCarat: number; artificia
 function summarizeCase(items: Item[]): CaseSummary {
   const acc: CaseSummary = { gold: 0, silver: 0, stoneCarat: 0, artificialPcs: 0 };
   for (const it of items) {
-    if (it.category === 'gold')            acc.gold         += it.stockWtMg;
-    else if (it.category === 'silver')     acc.silver       += it.stockWtMg;
-    else if (it.category === 'stone')      acc.stoneCarat   += it.stockWtMg;
+    if (it.category === 'gold')            acc.gold         += it.stockWtUg;
+    else if (it.category === 'silver')     acc.silver       += it.stockWtUg;
+    else if (it.category === 'stone')      acc.stoneCarat   += it.stockWtUg;
     else if (it.category === 'artificial') acc.artificialPcs += it.stockQty;
   }
   return acc;

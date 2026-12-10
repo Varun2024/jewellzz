@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Item, SaleLineInput, SalePaymentInput } from '@shared/ipc';
-import { gramsToMg, rupeesToPaise } from '@/lib/format';
+import { rupeesToPaise } from '@/lib/format';
 import { gramsToUg, caratToUg, ugPerUnit, UG_PER_GRAM } from '@shared/weight';
 
 type ChargeModeT = 'pct' | 'per_gram' | 'per_pcs';
@@ -58,7 +58,7 @@ export function makeDraftLine(it: Item, rates?: RateMap): DraftLine {
   };
 }
 
-// Convert one draft line → canonical SaleLineInput (paise / mg / bp).
+// Convert one draft line → canonical SaleLineInput (paise / µg / bp).
 export function toLineInput(l: DraftLine): SaleLineInput {
   const weightUg = l.unit === 'carat' ? caratToUg(l.weight) : l.unit === 'gms' ? gramsToUg(l.weight) : 0;
   const ratePaise = rupeesToPaise(l.ratePerUnit);
@@ -143,7 +143,7 @@ export function useSaleDraft(companyStateCode: string, rates?: RateMap) {
     const discountPaise = rupeesToPaise(d.discount);
     const roundOffPaise = rupeesToPaise(d.roundOff);
     const total = subtotal + cgst + sgst + igst - discountPaise + roundOffPaise;
-    const oldGoldValue = d.oldGold ? Math.round((gramsToMg(d.oldGold.weight) * rupeesToPaise(d.oldGold.rate)) / 1000) : 0;
+    const oldGoldValue = d.oldGold ? Math.round((gramsToUg(d.oldGold.weight) * rupeesToPaise(d.oldGold.rate)) / UG_PER_GRAM) : 0;
     const paid = rupeesToPaise(d.cash) + rupeesToPaise(d.bank) + oldGoldValue;
     return { subtotal, cgst, sgst, igst, discountPaise, roundOffPaise, total, oldGoldValue, paid, balance: total - paid, perLine };
   }, [d, interstate]);
@@ -166,7 +166,7 @@ export function useSaleDraft(companyStateCode: string, rates?: RateMap) {
         kind: 'old_gold',
         metalCategory: d.oldGold.category,
         metalStamp: d.oldGold.stamp,
-        metalWeightMg: gramsToMg(d.oldGold.weight),
+        metalWeightUg: gramsToUg(d.oldGold.weight),
         metalRatePaise: rupeesToPaise(d.oldGold.rate),
       });
     }

@@ -60,10 +60,10 @@ const NAV_BOOKS = [
 ] as const;
 
 const MOCK_LINES = [
-  { id: 1, code: 'GC-2201', name: '22K chain — 18"',         wtMg: 12_450, ratePaise: 6_450_00, amountPaise: 80_320_50 },
-  { id: 2, code: 'GC-2418', name: '22K stud pair (pcs)',     wtMg:  3_100, ratePaise: 6_450_00, amountPaise: 19_995_00 },
-  { id: 3, code: 'DM-A012', name: 'Solitaire · 0.62 ct',     wtMg:    124, ratePaise: 0,         amountPaise: 1_45_000_00 },
-  { id: 4, code: 'GC-2201', name: '22K bangle · matte',      wtMg:  8_720, ratePaise: 6_450_00, amountPaise: 56_244_00 },
+  { id: 1, code: 'GC-2201', name: '22K chain — 18"',         wtUg: 12_450_000, ratePaise: 6_450_00, amountPaise: 80_320_50 },
+  { id: 2, code: 'GC-2418', name: '22K stud pair (pcs)',     wtUg: 3_100_000, ratePaise: 6_450_00, amountPaise: 19_995_00 },
+  { id: 3, code: 'DM-A012', name: 'Solitaire · 0.62 ct',     wtUg: 124_000, ratePaise: 0,         amountPaise: 1_45_000_00 },
+  { id: 4, code: 'GC-2201', name: '22K bangle · matte',      wtUg: 8_720_000, ratePaise: 6_450_00, amountPaise: 56_244_00 },
 ];
 
 function ComposedSale() {
@@ -73,7 +73,7 @@ function ComposedSale() {
   const [loading, setLoading] = useState(false);
 
   const totalPaise = MOCK_LINES.reduce((s, l) => s + l.amountPaise, 0);
-  const totalWtMg  = MOCK_LINES.reduce((s, l) => s + l.wtMg, 0);
+  const totalWtUg  = MOCK_LINES.reduce((s, l) => s + l.wtUg, 0);
 
   function fakeWeighAndPrint() {
     setLoading(true);
@@ -220,7 +220,7 @@ function ComposedSale() {
                       fontSize: 'var(--t-sm)',
                     }}>{l.code}</td>
                     <td>{l.name}</td>
-                    <td className="num"><Weight mg={l.wtMg} /></td>
+                    <td className="num"><Weight ug={l.wtUg} /></td>
                     <td className="num">
                       {l.ratePaise > 0 ? <Rupee paise={l.ratePaise} /> : <span style={{ color: 'var(--text-faint)' }}>—</span>}
                     </td>
@@ -266,7 +266,7 @@ function ComposedSale() {
           gap: 24,
         }}>
           <MetaCol label="Items" value={MOCK_LINES.length} />
-          <MetaCol label="Gross weight" value={<Weight mg={totalWtMg} />} />
+          <MetaCol label="Gross weight" value={<Weight ug={totalWtUg} />} />
           <MetaCol label="CGST 1.5%" value={<Rupee paise={Math.round(totalPaise * 0.015)} />} />
           <MetaCol label="SGST 1.5%" value={<Rupee paise={Math.round(totalPaise * 0.015)} />} />
           <div style={{ marginLeft: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
@@ -311,7 +311,7 @@ function ComposedSale() {
             <StatRow label="Bills"           value={<Num value={7} />} />
             <StatRow label="Gross"           value={<Rupee paise={4_82_100_00} />} />
             <StatRow label="Cash collected"  value={<Rupee paise={2_40_000_00} />} />
-            <StatRow label="Metal received"  value={<Weight mg={14_200} />} />
+            <StatRow label="Metal received"  value={<Weight ug={14_200_000} />} />
           </div>
         </Sheet>
 
@@ -380,10 +380,10 @@ function Atoms() {
   const [tab, setTab] = useState<'a' | 'b' | 'c'>('a');
 
   const rows = [
-    { id: 1, bill: 'INV-0142', party: 'Ramesh Jewellers',  paise: 12_34_567_89, wt: 45_230 },
-    { id: 2, bill: 'INV-0143', party: 'Kapoor & Sons',     paise:  4_82_100_00, wt: 12_450 },
-    { id: 3, bill: 'INV-0144', party: 'Krishna Ornaments', paise:    75_600_00, wt:  2_300 },
-    { id: 4, bill: 'INV-0145', party: 'Sunita Devi',       paise:  1_20_000_00, wt:  4_120 },
+    { id: 1, bill: 'INV-0142', party: 'Ramesh Jewellers',  paise: 12_34_567_89, wt: 45_230_000 },
+    { id: 2, bill: 'INV-0143', party: 'Kapoor & Sons',     paise:  4_82_100_00, wt: 12_450_000 },
+    { id: 3, bill: 'INV-0144', party: 'Krishna Ornaments', paise:    75_600_00, wt: 2_300_000 },
+    { id: 4, bill: 'INV-0145', party: 'Sunita Devi',       paise:  1_20_000_00, wt: 4_120_000 },
   ];
 
   function flash() {
@@ -443,9 +443,9 @@ function Atoms() {
             <NumSample label="Small">         <Rupee paise={75_00} /></NumSample>
             <NumSample label="Signed credit"> <Rupee paise={  4_82_100_00} signed /></NumSample>
             <NumSample label="Signed debit">  <Rupee paise={-2_10_000_00} signed /></NumSample>
-            <NumSample label="Weight (g)">    <Weight mg={45_230} /></NumSample>
-            <NumSample label="Weight (mg)">   <Weight mg={125} unit="mg" /></NumSample>
-            <NumSample label="Weight (carat)"><Weight mg={615} unit="ct" /></NumSample>
+            <NumSample label="Weight (g)">    <Weight ug={45_230_000} /></NumSample>
+            <NumSample label="Weight (mg)">   <Weight ug={125_000} unit="mg" /></NumSample>
+            <NumSample label="Weight (carat)"><Weight ug={615_000} unit="ct" /></NumSample>
             <NumSample label="Plain int">     <Num value={12345} /></NumSample>
           </div>
         </Sheet>
@@ -467,7 +467,7 @@ function Atoms() {
                 {r.bill}
               </div>
               <div style={{ flex: 1 }}>{r.party}</div>
-              <div style={{ width: 120, textAlign: 'right' }}><Weight mg={r.wt} /></div>
+              <div style={{ width: 120, textAlign: 'right' }}><Weight ug={r.wt} /></div>
               <div style={{ width: 160, textAlign: 'right' }}><Rupee paise={r.paise} /></div>
             </Row>
           ))}

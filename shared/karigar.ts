@@ -27,7 +27,7 @@ export type Karigar = z.infer<typeof Karigar>;
 export const KarigarIssueLine = z.object({
   category: ItemCategory,
   stamp: z.string().default(''),
-  weightMg: z.number().int().positive(),
+  weightUg: z.number().int().positive(),
   note: z.string().default(''),
 });
 export type KarigarIssueLine = z.infer<typeof KarigarIssueLine>;
@@ -46,8 +46,8 @@ export const KarigarReceiptLine = z.object({
   category: ItemCategory,
   stamp: z.string().default(''),
   qty: z.number().int().min(0).default(0),
-  weightMg: z.number().int().min(0).default(0),
-  wastageMg: z.number().int().min(0).default(0),
+  weightUg: z.number().int().min(0).default(0),
+  wastageUg: z.number().int().min(0).default(0),
   note: z.string().default(''),
 });
 export type KarigarReceiptLine = z.infer<typeof KarigarReceiptLine>;

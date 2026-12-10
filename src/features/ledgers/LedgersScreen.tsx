@@ -123,7 +123,7 @@ function MetalLedger() {
                 active={active}
                 onClick={() => setBucket({ category: b.category, stamp: b.stamp })}
                 left={<span>{b.category}{b.stamp ? ` · ${b.stamp}` : ''}</span>}
-                right={<Weight mg={b.balanceMg} />}
+                right={<Weight ug={b.balanceUg} />}
               />
             );
           })}
@@ -163,9 +163,9 @@ function MetalLedger() {
                         {r.refType} #{r.refId ?? ''}
                       </td>
                       <td>{r.note}</td>
-                      <td className="num">{r.debitMg  ? <Weight mg={r.debitMg} />  : ''}</td>
-                      <td className="num">{r.creditMg ? <Weight mg={r.creditMg} /> : ''}</td>
-                      <td className="num"><Weight mg={r.balanceMg} /></td>
+                      <td className="num">{r.debitUg  ? <Weight ug={r.debitUg} />  : ''}</td>
+                      <td className="num">{r.creditUg ? <Weight ug={r.creditUg} /> : ''}</td>
+                      <td className="num"><Weight ug={r.balanceUg} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -265,13 +265,13 @@ function PartyLedger() {
                       </td>
                       <td>{r.note}</td>
                       <td className="num">
-                        {r.debit ? (r.kind === 'cash' ? <Rupee paise={r.debit} /> : <Weight mg={r.debit} />) : ''}
+                        {r.debit ? (r.kind === 'cash' ? <Rupee paise={r.debit} /> : <Weight ug={r.debit} />) : ''}
                       </td>
                       <td className="num">
-                        {r.credit ? (r.kind === 'cash' ? <Rupee paise={r.credit} /> : <Weight mg={r.credit} />) : ''}
+                        {r.credit ? (r.kind === 'cash' ? <Rupee paise={r.credit} /> : <Weight ug={r.credit} />) : ''}
                       </td>
                       <td className="num">
-                        {r.kind === 'cash' ? <Rupee paise={r.balance} /> : <Weight mg={r.balance} />}
+                        {r.kind === 'cash' ? <Rupee paise={r.balance} /> : <Weight ug={r.balance} />}
                       </td>
                     </tr>
                   ))}

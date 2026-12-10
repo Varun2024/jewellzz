@@ -17,7 +17,7 @@ const EMPTY: Form = {
   hsn: '7113', gstBp: 300,
   labourMode: 'pct', labourValue: 1000,
   wastageMode: 'pct', wastageValue: 200,
-  stockQty: 0, stockWtMg: 0,
+  stockQty: 0, stockWtUg: 0,
 };
 
 const CATEGORIES = ['gold', 'silver', 'stone', 'artificial'] as const;
@@ -64,7 +64,7 @@ export function ItemsScreen() {
       stamp: it.stamp ?? '', hsn: it.hsn, gstBp: it.gstBp,
       labourMode: it.labourMode, labourValue: it.labourValue,
       wastageMode: it.wastageMode, wastageValue: it.wastageValue,
-      stockQty: it.stockQty, stockWtMg: it.stockWtMg,
+      stockQty: it.stockQty, stockWtUg: it.stockWtUg,
     });
     save.clearError();
   }
@@ -179,8 +179,8 @@ export function ItemsScreen() {
                       }}>{it.unit}</td>
                       <td className="num"><Num value={it.stockQty} /></td>
                       <td className="num">
-                        {it.stockWtMg
-                          ? <Weight mg={it.stockWtMg} unit={it.unit === 'carat' ? 'ct' : 'g'} />
+                        {it.stockWtUg
+                          ? <Weight ug={it.stockWtUg} unit={it.unit === 'carat' ? 'ct' : 'g'} />
                           : <span style={{ color: 'var(--text-faint)' }}>—</span>}
                       </td>
                       <td className="num">

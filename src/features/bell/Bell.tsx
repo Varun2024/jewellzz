@@ -236,14 +236,14 @@ function BellGlance() {
           invoke<MetalRate[]>(CH.ratesList),
           invoke<any[]>(CH.approvalsList, { status: 'open' }),
           invoke<any[]>(CH.ordersList, {}),
-          invoke<Array<{ metalBalanceMg: number }>>(CH.karigarBalances),
+          invoke<Array<{ metalBalanceUg: number }>>(CH.karigarBalances),
           invoke<Array<{ totalPaise: number }>>(CH.salesList, { fromTs: start, toTs: end }),
         ]);
         if (!alive) return;
         setRates(r);
         setOpenApprovals(ap.length);
         setActiveOrders(ord.filter((o) => o.status === 'open' || o.status === 'in_progress' || o.status === 'ready').length);
-        setKarigarsWithMetal(karBal.filter((k) => k.metalBalanceMg > 0).length);
+        setKarigarsWithMetal(karBal.filter((k) => k.metalBalanceUg > 0).length);
         setTodayCount(sales.length);
         setTodayTotal(sales.reduce((s, r) => s + r.totalPaise, 0));
       } catch { /* silent */ }

@@ -123,19 +123,35 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
   });
 
   // ── stock adjustment (populate opening stock for gold + silver)
+  await step('migration 0010: weight columns are *_ug and hold micrograms', () => {
+    const cols = (db.prepare(`PRAGMA table_info(items)`).all() as any[]).map((c) => c.name);
+    if (!cols.includes('stock_wt_ug') || cols.includes('stock_wt_mg')) throw new Error(`items cols: ${cols.join(',')}`);
+    const id = (db.prepare(
+      `INSERT INTO items (sku, name, category, unit, stamp, hsn, gst_bp, labour_mode, labour_value, wastage_mode, wastage_value, stock_wt_ug)
+       VALUES (?, 'mig probe', 'gold', 'gms', '22k', '7113', 300, 'pct', 0, 'pct', 0, 2500000) RETURNING id`,
+    ).get(`SM-MIG-${run}`) as any).id;
+    try {
+      const got = (db.prepare('SELECT stock_wt_ug w FROM items WHERE id = ?').get(id) as any).w;
+      if (got !== 2_500_000) throw new Error(`got ${got}`);
+      return '2.5g = 2500000 ug';
+    } finally {
+      db.prepare('DELETE FROM items WHERE id = ?').run(id);
+    }
+  });
+
   await step('stock: adjust gold +25g / +5 pcs', () => {
     db.transaction(() => {
-      db.prepare(`INSERT INTO stock_adjustments (item_id, delta_qty, delta_wt_mg, reason, actor) VALUES (?, 5, 25000, 'smoke opening', 'smoke')`).run(items.gold);
-      db.prepare(`UPDATE items SET stock_qty = stock_qty + 5, stock_wt_mg = stock_wt_mg + 25000 WHERE id = ?`).run(items.gold);
+      db.prepare(`INSERT INTO stock_adjustments (item_id, delta_qty, delta_wt_ug, reason, actor) VALUES (?, 5, 25000000, 'smoke opening', 'smoke')`).run(items.gold);
+      db.prepare(`UPDATE items SET stock_qty = stock_qty + 5, stock_wt_ug = stock_wt_ug + 25000000 WHERE id = ?`).run(items.gold);
     })();
-    const it = db.prepare('SELECT stock_qty, stock_wt_mg FROM items WHERE id = ?').get(items.gold) as any;
-    if (it.stock_qty < 5 || it.stock_wt_mg < 25000) throw new Error(`unexpected stock ${JSON.stringify(it)}`);
-    return `qty=${it.stock_qty} wt_mg=${it.stock_wt_mg}`;
+    const it = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
+    if (it.stock_qty < 5 || it.stock_wt_ug < 25_000_000) throw new Error(`unexpected stock ${JSON.stringify(it)}`);
+    return `qty=${it.stock_qty} wt_ug=${it.stock_wt_ug}`;
   });
   await step('stock: adjust silver +100g / +10 pcs', () => {
     db.transaction(() => {
-      db.prepare(`INSERT INTO stock_adjustments (item_id, delta_qty, delta_wt_mg, reason, actor) VALUES (?, 10, 100000, 'smoke opening', 'smoke')`).run(items.silver);
-      db.prepare(`UPDATE items SET stock_qty = stock_qty + 10, stock_wt_mg = stock_wt_mg + 100000 WHERE id = ?`).run(items.silver);
+      db.prepare(`INSERT INTO stock_adjustments (item_id, delta_qty, delta_wt_ug, reason, actor) VALUES (?, 10, 100000000, 'smoke opening', 'smoke')`).run(items.silver);
+      db.prepare(`UPDATE items SET stock_qty = stock_qty + 10, stock_wt_ug = stock_wt_ug + 100000000 WHERE id = ?`).run(items.silver);
     })();
     return 'ok';
   });
@@ -163,20 +179,20 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     return `total=${res.totalPaise} bal=${res.balancePaise}`;
   });
 
-  await step('metal ledger: gold-22k has +50000mg from purchase', () => {
+  await step('metal ledger: gold-22k has +50_000_000µg from purchase', () => {
     const row = db.prepare(
-      `SELECT SUM(debit_mg) as inMg, SUM(credit_mg) as outMg FROM metal_ledger WHERE category='gold' AND stamp='22k'`,
+      `SELECT SUM(debit_ug) as inUg, SUM(credit_ug) as outUg FROM metal_ledger WHERE category='gold' AND stamp='22k'`,
     ).get() as any;
-    const bal = (row.inMg ?? 0) - (row.outMg ?? 0);
-    if (bal < 50000) throw new Error(`bal=${bal}mg (expected >=50000)`);
-    return `net=${bal}mg`;
+    const bal = (row.inUg ?? 0) - (row.outUg ?? 0);
+    if (bal < 50_000_000) throw new Error(`bal=${bal}µg (expected >=50_000_000)`);
+    return `net=${bal}µg`;
   });
 
   await step('items table: gold stock reflects purchase', () => {
-    const it = db.prepare('SELECT stock_qty, stock_wt_mg FROM items WHERE id = ?').get(items.gold) as any;
+    const it = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
     // opening 5/25g + purchase 1/50g = 6 qty / 75g
-    if (it.stock_qty !== 6 || it.stock_wt_mg !== 75000) throw new Error(`stock ${JSON.stringify(it)}`);
-    return `qty=${it.stock_qty} wt=${it.stock_wt_mg}mg`;
+    if (it.stock_qty !== 6 || it.stock_wt_ug !== 75_000_000) throw new Error(`stock ${JSON.stringify(it)}`);
+    return `qty=${it.stock_qty} wt=${it.stock_wt_ug}µg`;
   });
 
   // ── sale (intra-state, multi-line, cash + bank + old-gold)
@@ -219,7 +235,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       payments: [
         { kind: 'cash', amountPaise: 3000000 },
         { kind: 'bank', amountPaise: 3000000, note: 'UPI' },
-        { kind: 'old_gold', metalCategory: 'gold', metalStamp: '22k', metalWeightMg: 2000, metalRatePaise: 550000 }, // 2g @ ₹5500 = 11000
+        { kind: 'old_gold', metalCategory: 'gold', metalStamp: '22k', metalWeightUg: 2_000_000, metalRatePaise: 550000 }, // 2g @ ₹5500 = 11000
       ],
     });
     saleId = res.id;
@@ -249,29 +265,29 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     return `net=${row.bal}`;
   });
 
-  await step('metal ledger: gold-22k credited 10g, debited 2g old-gold, silver-925 credited 20g, stone credited 0.5ct(=100mg)', () => {
+  await step('metal ledger: gold-22k credited 10g, debited 2g old-gold, silver-925 credited 20g, stone credited 0.5ct(=100000µg)', () => {
     // ref_id in metal_ledger is scoped by ref_type (sale.id and purchase.id can
     // coincidentally share a value — both tables autoincrement independently).
     // Filter by ref_type IN (sale rows) so we only see the current sale's movements.
     const g = db.prepare(
-      `SELECT SUM(credit_mg) c, SUM(debit_mg) d FROM metal_ledger
+      `SELECT SUM(credit_ug) c, SUM(debit_ug) d FROM metal_ledger
        WHERE category='gold' AND stamp='22k'
          AND ref_id=? AND ref_type IN ('sale','sale-old-gold')`,
     ).get(saleId) as any;
-    if (g.c !== 10000) throw new Error(`gold out ${g.c}, expected 10000`);
-    if (g.d !== 2000) throw new Error(`gold in ${g.d}, expected 2000`);
+    if (g.c !== 10_000_000) throw new Error(`gold out ${g.c}, expected 10_000_000`);
+    if (g.d !== 2_000_000) throw new Error(`gold in ${g.d}, expected 2_000_000`);
     const s = db.prepare(
-      `SELECT SUM(credit_mg) c FROM metal_ledger
+      `SELECT SUM(credit_ug) c FROM metal_ledger
        WHERE category='silver' AND stamp='925'
          AND ref_id=? AND ref_type IN ('sale','sale-old-gold')`,
     ).get(saleId) as any;
-    if (s.c !== 20000) throw new Error(`silver out ${s.c}, expected 20000`);
+    if (s.c !== 20_000_000) throw new Error(`silver out ${s.c}, expected 20_000_000`);
     const st = db.prepare(
-      `SELECT SUM(credit_mg) c FROM metal_ledger
+      `SELECT SUM(credit_ug) c FROM metal_ledger
        WHERE category='stone'
          AND ref_id=? AND ref_type IN ('sale','sale-old-gold')`,
     ).get(saleId) as any;
-    if (st.c !== 100) throw new Error(`stone out ${st.c}, expected 100`);
+    if (st.c !== 100_000) throw new Error(`stone out ${st.c}, expected 100_000`);
     return 'all buckets correct';
   });
 
@@ -284,10 +300,10 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
   });
 
   await step('items table: sale decremented gold stock', () => {
-    const it = db.prepare('SELECT stock_qty, stock_wt_mg FROM items WHERE id = ?').get(items.gold) as any;
+    const it = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
     // before sale: 6/75g, sold 1/10g → 5/65g
-    if (it.stock_qty !== 5 || it.stock_wt_mg !== 65000) throw new Error(`stock ${JSON.stringify(it)}`);
-    return `qty=${it.stock_qty} wt=${it.stock_wt_mg}mg`;
+    if (it.stock_qty !== 5 || it.stock_wt_ug !== 65_000_000) throw new Error(`stock ${JSON.stringify(it)}`);
+    return `qty=${it.stock_qty} wt=${it.stock_wt_ug}µg`;
   });
 
   // ── interstate sale → IGST path
@@ -331,7 +347,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       karigarId,
       purpose: 'smoke test',
       notes: '',
-      lines: [{ category: 'gold', stamp: '22k', weightMg: 20000, note: '' }],
+      lines: [{ category: 'gold', stamp: '22k', weightUg: 20_000_000, note: '' }],
     });
     issueId = r.id;
     return `${r.slipNo}`;
@@ -341,16 +357,16 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     const row = db.prepare(
       `SELECT SUM(debit)-SUM(credit) AS bal FROM karigar_ledger WHERE karigar_id=? AND kind='metal' AND category='gold' AND stamp='22k'`,
     ).get(karigarId) as any;
-    if (row.bal !== 20000) throw new Error(`bal=${row.bal} expected 20000`);
-    return `bal=${row.bal}mg`;
+    if (row.bal !== 20_000_000) throw new Error(`bal=${row.bal} expected 20_000_000`);
+    return `bal=${row.bal}µg`;
   });
 
   await step('metal ledger: shop metal -20g gold-22k from issue', () => {
     const row = db.prepare(
-      `SELECT SUM(credit_mg) AS out FROM metal_ledger WHERE ref_type='karigar_issue' AND ref_id=? AND category='gold' AND stamp='22k'`,
+      `SELECT SUM(credit_ug) AS out FROM metal_ledger WHERE ref_type='karigar_issue' AND ref_id=? AND category='gold' AND stamp='22k'`,
     ).get(issueId) as any;
-    if (row.out !== 20000) throw new Error(`out=${row.out} expected 20000`);
-    return `out=${row.out}mg`;
+    if (row.out !== 20_000_000) throw new Error(`out=${row.out} expected 20_000_000`);
+    return `out=${row.out}µg`;
   });
 
   await step('karigar: receive 19g finished + 1g wastage + ₹5000 labour', () => {
@@ -362,7 +378,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       lines: [{
         itemId: null,
         category: 'gold', stamp: '22k',
-        qty: 0, weightMg: 19000, wastageMg: 1000, note: '',
+        qty: 0, weightUg: 19_000_000, wastageUg: 1_000_000, note: '',
       }],
     });
     receiptId = r.id;
@@ -387,10 +403,10 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
 
   await step('metal ledger: shop metal +19g gold-22k from receipt (wastage NOT re-credited)', () => {
     const row = db.prepare(
-      `SELECT SUM(debit_mg) AS inMg FROM metal_ledger WHERE ref_type='karigar_receipt' AND ref_id=? AND category='gold' AND stamp='22k'`,
+      `SELECT SUM(debit_ug) AS inUg FROM metal_ledger WHERE ref_type='karigar_receipt' AND ref_id=? AND category='gold' AND stamp='22k'`,
     ).get(receiptId) as any;
-    if (row.inMg !== 19000) throw new Error(`in=${row.inMg} expected 19000`);
-    return `in=${row.inMg}mg`;
+    if (row.inUg !== 19_000_000) throw new Error(`in=${row.inUg} expected 19_000_000`);
+    return `in=${row.inUg}µg`;
   });
 
   await step('karigar: pay labour ₹5000, cash balance zero', () => {
@@ -415,21 +431,21 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
 
   await step('approval: create with 1 gold item then return (stock restored)', () => {
     // baseline stock
-    const before = db.prepare('SELECT stock_qty, stock_wt_mg FROM items WHERE id = ?').get(items.gold) as any;
+    const before = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
     const r = createApproval(db, {
       partyId: customerId,
       promisedReturnDate: '2026-10-15',
       notes: 'smoke approval',
-      lines: [{ itemId: items.gold, category: 'gold', stamp: '22k', qty: 1, weightMg: 5000, note: '' }],
+      lines: [{ itemId: items.gold, category: 'gold', stamp: '22k', qty: 1, weightUg: 5_000_000, note: '' }],
     });
     approvalId = r.id;
-    const mid = db.prepare('SELECT stock_qty, stock_wt_mg FROM items WHERE id = ?').get(items.gold) as any;
-    if (mid.stock_qty !== before.stock_qty - 1 || mid.stock_wt_mg !== before.stock_wt_mg - 5000) {
+    const mid = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
+    if (mid.stock_qty !== before.stock_qty - 1 || mid.stock_wt_ug !== before.stock_wt_ug - 5_000_000) {
       throw new Error(`stock not decremented: before ${JSON.stringify(before)} mid ${JSON.stringify(mid)}`);
     }
     resolveApproval(db, { id: r.id, status: 'returned' });
-    const after = db.prepare('SELECT stock_qty, stock_wt_mg FROM items WHERE id = ?').get(items.gold) as any;
-    if (after.stock_qty !== before.stock_qty || after.stock_wt_mg !== before.stock_wt_mg) {
+    const after = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
+    if (after.stock_qty !== before.stock_qty || after.stock_wt_ug !== before.stock_wt_ug) {
       throw new Error(`stock not restored: before ${JSON.stringify(before)} after ${JSON.stringify(after)}`);
     }
     return `${r.slipNo} returned, stock restored`;
@@ -441,7 +457,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       partyId: customerId,
       promisedReturnDate: '',
       notes: '',
-      lines: [{ itemId: items.gold, category: 'gold', stamp: '22k', qty: 1, weightMg: 5000, note: '' }],
+      lines: [{ itemId: items.gold, category: 'gold', stamp: '22k', qty: 1, weightUg: 5_000_000, note: '' }],
     });
     resolveApproval(db, { id: r.id, status: 'sold' });
     const after = db.prepare('SELECT stock_qty FROM items WHERE id = ?').get(items.gold) as any;
@@ -455,7 +471,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       description: 'smoke repair — clasp fix',
       customerMaterialCategory: 'gold',
       customerMaterialStamp: '22k',
-      customerMaterialWeightMg: 3000,
+      customerMaterialWeightUg: 3_000_000,
       karigarId: null,
       additionPaise: 0,
       labourPaise: 100000,   // ₹1,000
@@ -515,7 +531,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       refinerPartyId: supplierId,
       sentCategory: 'gold',
       sentStamp: '22k',
-      sentWeightMg: 50000,
+      sentWeightUg: 50_000_000,
       notes: 'smoke refining',
     });
     refiningId = r.id;
@@ -524,18 +540,18 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
 
   await step('refining: metal ledger shows -50g gold-22k on send', () => {
     const row = db.prepare(
-      `SELECT SUM(credit_mg) AS out FROM metal_ledger WHERE ref_type='refining_send' AND ref_id=?`,
+      `SELECT SUM(credit_ug) AS out FROM metal_ledger WHERE ref_type='refining_send' AND ref_id=?`,
     ).get(refiningId) as any;
-    if (row.out !== 50000) throw new Error(`expected -50000mg, got ${row.out}`);
-    return `-${row.out}mg`;
+    if (row.out !== 50_000_000) throw new Error(`expected -50_000_000µg, got ${row.out}`);
+    return `-${row.out}µg`;
   });
 
   await step('refining: party ledger shows refiner owes 50g metal on send', () => {
     const row = db.prepare(
       `SELECT SUM(debit) AS d FROM party_ledger WHERE ref_type='refining_send' AND ref_id=? AND kind='metal'`,
     ).get(refiningId) as any;
-    if (row.d !== 50000) throw new Error(`expected debit 50000, got ${row.d}`);
-    return `debit ${row.d}mg`;
+    if (row.d !== 50_000_000) throw new Error(`expected debit 50_000_000, got ${row.d}`);
+    return `debit ${row.d}µg`;
   });
 
   await step('refining: receive 48g pure 24k + ₹1000 charges, ₹500 paid', () => {
@@ -543,21 +559,21 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       id: refiningId,
       receivedCategory: 'gold',
       receivedStamp: '24k',
-      receivedWeightMg: 48000,
+      receivedWeightUg: 48_000_000,
       chargesPaise: 100000,
       paidCashPaise: 50000,
     });
-    if (r.lossMg !== 2000) throw new Error(`loss ${r.lossMg}mg expected 2000`);
+    if (r.lossUg !== 2_000_000) throw new Error(`loss ${r.lossUg}µg expected 2_000_000`);
     if (r.chargesBalancePaise !== 50000) throw new Error(`charges balance ${r.chargesBalancePaise} expected 50000`);
-    return `loss=${r.lossMg}mg, charges balance=${r.chargesBalancePaise}`;
+    return `loss=${r.lossUg}µg, charges balance=${r.chargesBalancePaise}`;
   });
 
   await step('refining: metal ledger got +48g gold-24k on receive', () => {
     const row = db.prepare(
-      `SELECT SUM(debit_mg) AS inMg FROM metal_ledger WHERE ref_type='refining_receive' AND ref_id=? AND category='gold' AND stamp='24k'`,
+      `SELECT SUM(debit_ug) AS inUg FROM metal_ledger WHERE ref_type='refining_receive' AND ref_id=? AND category='gold' AND stamp='24k'`,
     ).get(refiningId) as any;
-    if (row.inMg !== 48000) throw new Error(`expected +48000mg, got ${row.inMg}`);
-    return `+${row.inMg}mg`;
+    if (row.inUg !== 48_000_000) throw new Error(`expected +48_000_000µg, got ${row.inUg}`);
+    return `+${row.inUg}µg`;
   });
 
   await step('refining: refiner metal debt settled to zero (party_ledger)', () => {
@@ -584,7 +600,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     try {
       receiveRefiningLot(db, {
         id: refiningId, receivedCategory: 'gold', receivedStamp: '24k',
-        receivedWeightMg: 1000, chargesPaise: 0, paidCashPaise: 0,
+        receivedWeightUg: 1_000_000, chargesPaise: 0, paidCashPaise: 0,
       });
       throw new Error('should have rejected already-received lot');
     } catch (e: any) {
@@ -598,20 +614,20 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       refinerPartyId: supplierId,
       sentCategory: 'silver',
       sentStamp: '925',
-      sentWeightMg: 20000,
+      sentWeightUg: 20_000_000,
       notes: 'to cancel',
     });
     const before = db.prepare(
-      `SELECT SUM(debit_mg)-SUM(credit_mg) AS bal FROM metal_ledger WHERE category='silver' AND stamp='925'`,
+      `SELECT SUM(debit_ug)-SUM(credit_ug) AS bal FROM metal_ledger WHERE category='silver' AND stamp='925'`,
     ).get() as any;
     cancelRefiningLot(db, cancelLot.id);
     const after = db.prepare(
-      `SELECT SUM(debit_mg)-SUM(credit_mg) AS bal FROM metal_ledger WHERE category='silver' AND stamp='925'`,
+      `SELECT SUM(debit_ug)-SUM(credit_ug) AS bal FROM metal_ledger WHERE category='silver' AND stamp='925'`,
     ).get() as any;
-    if ((after.bal ?? 0) - (before.bal ?? 0) !== 20000) {
+    if ((after.bal ?? 0) - (before.bal ?? 0) !== 20_000_000) {
       throw new Error(`silver not restored: before=${before.bal} after=${after.bal}`);
     }
-    return `restored 20000mg`;
+    return `restored 20000000µg`;
   });
 
   await step('pipeline guard: repair cannot be delivered twice', () => {

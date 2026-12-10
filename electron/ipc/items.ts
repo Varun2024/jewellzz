@@ -16,10 +16,10 @@ export function register(ipc: IpcMain): void {
       .prepare(
         `INSERT INTO items (sku, name, category, unit, stamp, hsn, gst_bp,
                             labour_mode, labour_value, wastage_mode, wastage_value,
-                            stock_qty, stock_wt_mg)
+                            stock_qty, stock_wt_ug)
          VALUES (@sku, @name, @category, @unit, @stamp, @hsn, @gstBp,
                  @labourMode, @labourValue, @wastageMode, @wastageValue,
-                 @stockQty, @stockWtMg)
+                 @stockQty, @stockWtUg)
          RETURNING *`,
       )
       .get({ ...p, stamp: p.stamp ?? null });
@@ -43,7 +43,7 @@ export function register(ipc: IpcMain): void {
              gst_bp=@gstBp,
              labour_mode=@labourMode, labour_value=@labourValue,
              wastage_mode=@wastageMode, wastage_value=@wastageValue,
-             stock_qty=@stockQty, stock_wt_mg=@stockWtMg,
+             stock_qty=@stockQty, stock_wt_ug=@stockWtUg,
              updated_at=unixepoch()
            WHERE id=@id RETURNING *`,
         )
@@ -68,13 +68,13 @@ export function register(ipc: IpcMain): void {
       const before = db.prepare('SELECT * FROM items WHERE id = ?').get(p.itemId);
       if (!before) throw new Error(`item ${p.itemId} not found`);
       db.prepare(
-        `INSERT INTO stock_adjustments (item_id, delta_qty, delta_wt_mg, reason, actor)
+        `INSERT INTO stock_adjustments (item_id, delta_qty, delta_wt_ug, reason, actor)
          VALUES (?, ?, ?, ?, ?)`,
-      ).run(p.itemId, p.deltaQty, p.deltaWtMg, p.reason, currentActor());
+      ).run(p.itemId, p.deltaQty, p.deltaWtUg, p.reason, currentActor());
       db.prepare(
-        `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_mg = stock_wt_mg + ?, updated_at = unixepoch()
+        `UPDATE items SET stock_qty = stock_qty + ?, stock_wt_ug = stock_wt_ug + ?, updated_at = unixepoch()
          WHERE id = ?`,
-      ).run(p.deltaQty, p.deltaWtMg, p.itemId);
+      ).run(p.deltaQty, p.deltaWtUg, p.itemId);
       const after = db.prepare('SELECT * FROM items WHERE id = ?').get(p.itemId);
       audit('item', p.itemId, 'stock_adjust', before, after);
       return camelize<Item>(after);
@@ -84,7 +84,7 @@ export function register(ipc: IpcMain): void {
   on(ipc, CH.stockAdjustments, z.object({ itemId: z.number().int() }), ({ itemId }) => {
     return getDb()
       .prepare(
-        `SELECT id, ts, delta_qty as deltaQty, delta_wt_mg as deltaWtMg, reason, actor
+        `SELECT id, ts, delta_qty as deltaQty, delta_wt_ug as deltaWtUg, reason, actor
          FROM stock_adjustments WHERE item_id = ? ORDER BY ts DESC LIMIT 100`,
       )
       .all(itemId);

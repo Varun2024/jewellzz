@@ -3,14 +3,14 @@
 import { useEffect, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { gramsToMg, caratToMg } from '@/lib/format';
+import { gramsToUg, caratToUg } from '@/lib/format';
 import { CategoryBadge } from '@/components/CategoryBadge';
 import type { Item } from '@shared/ipc';
 import {
   Sheet, Button, Field, Num, Weight, Progress, Empty,
 } from '@/components/ui';
 
-type Adjustment = { id: number; ts: number; deltaQty: number; deltaWtMg: number; reason: string; actor: string };
+type Adjustment = { id: number; ts: number; deltaQty: number; deltaWtUg: number; reason: string; actor: string };
 
 export function StockScreen() {
   const list = useAsync<Item[]>(() => invoke(CH.itemsList));
@@ -22,7 +22,7 @@ export function StockScreen() {
   const [dWt, setDWt] = useState(0);
   const [reason, setReason] = useState('');
 
-  const adjust = useMutation<{ itemId: number; deltaQty: number; deltaWtMg: number; reason: string }, Item>(
+  const adjust = useMutation<{ itemId: number; deltaQty: number; deltaWtUg: number; reason: string }, Item>(
     (p) => invoke(CH.stockAdjust, p),
   );
 
@@ -54,11 +54,11 @@ export function StockScreen() {
     e.preventDefault();
     if (!selected) return;
     try {
-      const wtMg = selected.unit === 'carat' ? caratToMg(dWt) : gramsToMg(dWt);
+      const wtUg = selected.unit === 'carat' ? caratToUg(dWt) : gramsToUg(dWt);
       await adjust.run({
         itemId: selected.id,
         deltaQty: Math.round(dQty),
-        deltaWtMg: wtMg,
+        deltaWtUg: wtUg,
         reason,
       });
       setDQty(0); setDWt(0); setReason('');
@@ -109,8 +109,8 @@ export function StockScreen() {
                           <td>{it.name}</td>
                           <td className="num"><Num value={it.stockQty} /></td>
                           <td className="num">
-                            {it.stockWtMg
-                              ? <Weight mg={it.stockWtMg} unit={it.unit === 'carat' ? 'ct' : 'g'} />
+                            {it.stockWtUg
+                              ? <Weight ug={it.stockWtUg} unit={it.unit === 'carat' ? 'ct' : 'g'} />
                               : <span style={{ color: 'var(--text-faint)' }}>—</span>}
                           </td>
                         </tr>
@@ -199,8 +199,8 @@ export function StockScreen() {
                               </span>
                             </td>
                             <td className="num">
-                              <span style={{ color: h.deltaWtMg > 0 ? 'var(--pos)' : h.deltaWtMg < 0 ? 'var(--neg)' : undefined }}>
-                                <Weight mg={h.deltaWtMg} unit={selected.unit === 'carat' ? 'ct' : 'g'} />
+                              <span style={{ color: h.deltaWtUg > 0 ? 'var(--pos)' : h.deltaWtUg < 0 ? 'var(--neg)' : undefined }}>
+                                <Weight ug={h.deltaWtUg} unit={selected.unit === 'carat' ? 'ct' : 'g'} />
                               </span>
                             </td>
                             <td style={{ fontSize: 'var(--t-sm)' }}>{h.reason}</td>
