@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { fineWeightUg } from '../shared/purity';
-import type { PurchaseBillInput } from '../shared/inventory';
+import type { PurchaseBillInput, ConvertInput } from '../shared/inventory';
+import { tagCode } from './tagcode';
 
 // Purchase inflow: one bill -> one untagged bulk lot per line. Single transaction, append-only ledger.
 // Lot net (for fine metal) = received - panni (panni is packing/impurity weight, not metal).
@@ -46,5 +47,81 @@ export function postPurchaseBill(
     db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'purchase_bill', ?, 'post', NULL, ?)`)
       .run(actor, billId, JSON.stringify({ billNo: input.billNo, lotIds }));
     return { billId, lotIds };
+  })();
+}
+
+// Convert: carve tagged pieces out of an untagged lot. One txn; append-only ledger.
+// Weight conservation: ONE -Σgross row on the lot + a +gross row per piece => Σ delta_wt_ug = 0.
+// A pair is one row whose gross is the combined weight of both physical pieces.
+// tag seq: per tag-prefix (acronym-stamp), MAX existing suffix + 1 (computed in-txn, so
+// same-acronym designs never collide); pieces.tag_code UNIQUE is the backstop (collision => rollback).
+export function convertLot(db: Database.Database, input: ConvertInput, actor = 'system'): { pieceIds: number[] } {
+  return db.transaction(() => {
+    const lot = db.prepare('SELECT * FROM stock_lots WHERE id = ?').get(input.lotId) as
+      | { id: number; item_id: number; remaining_wt_ug: number; purchase_date: number; purchase_bhav_paise: number }
+      | undefined;
+    if (!lot) throw new Error(`lot ${input.lotId} not found`);
+    const item = db.prepare('SELECT name, category FROM items WHERE id = ?').get(lot.item_id) as
+      | { name: string; category: string }
+      | undefined;
+    if (!item) throw new Error(`item ${lot.item_id} not found`);
+    const isMetal = item.category === 'gold' || item.category === 'silver';
+
+    // double-spend guard: Σ gross of all drafts must fit in what the lot still holds
+    const totalGross = input.pieces.reduce((a, p) => a + p.grossWtUg, 0);
+    if (totalGross > lot.remaining_wt_ug) {
+      throw new Error(`cannot carve ${totalGross}µg from lot ${lot.id}: only ${lot.remaining_wt_ug}µg remaining`);
+    }
+
+    const insPiece = db.prepare(
+      `INSERT INTO pieces (item_id, source_lot_id, tag_code, kind, qty, stamp, gross_wt_ug, less_wt_ug, net_wt_ug,
+                           panni_wt_ug, fine_wt_ug, labour_mode, labour_purchase_value, labour_sale_value,
+                           wastage_mode, wastage_purchase_value, wastage_sale_value, purchase_date, purchase_bhav_paise,
+                           status, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_stock', 1)`,
+    );
+    const insLedger = db.prepare(
+      `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+       VALUES (?, ?, ?, ?, 'convert', ?, ?, ?, ?)`,
+    );
+    const likePrefix = db.prepare('SELECT tag_code FROM pieces WHERE tag_code LIKE ?');
+    const nextSeq = new Map<string, number>();
+    const pieceIds: number[] = [];
+
+    for (const p of input.pieces) {
+      if (p.itemId !== lot.item_id) throw new Error(`piece item ${p.itemId} does not match lot item ${lot.item_id}`);
+      const stamp = p.stamp?.trim() || null;
+      if (isMetal && !stamp) throw new Error(`stamp required for ${item.category} piece`);
+      if (!isMetal && stamp) throw new Error(`stamp not allowed for ${item.category} piece`);
+      const fine = isMetal ? fineWeightUg(p.netWtUg, item.category, stamp!) : 0;
+      if (isMetal && fine === 0) throw new Error(`unknown stamp '${stamp}' for ${item.category}`);
+
+      const prefix = tagCode(item.name, stamp ?? 'NA', 0).slice(0, -4); // 'RING-22K-'
+      let seq = nextSeq.get(prefix);
+      if (seq === undefined) {
+        const rows = likePrefix.all(`${prefix}%`) as { tag_code: string }[];
+        seq = rows.reduce((m, r) => Math.max(m, parseInt(r.tag_code.slice(prefix.length), 10) || 0), 0) + 1;
+      }
+      nextSeq.set(prefix, seq + 1);
+      const code = tagCode(item.name, stamp ?? 'NA', seq);
+
+      const pieceId = Number(
+        insPiece.run(
+          lot.item_id, lot.id, code, p.kind, p.qty, stamp, p.grossWtUg, p.lessWtUg, p.netWtUg, p.panniWtUg, fine,
+          p.labourMode, p.labourPurchaseValue, p.labourSaleValue, p.wastageMode, p.wastagePurchaseValue,
+          p.wastageSaleValue, lot.purchase_date, lot.purchase_bhav_paise,
+        ).lastInsertRowid,
+      );
+      insLedger.run(actor, lot.item_id, null, pieceId, lot.id, p.grossWtUg, p.qty, `tag ${code}`);
+      pieceIds.push(pieceId);
+    }
+
+    insLedger.run(actor, lot.item_id, lot.id, null, lot.id, -totalGross, 0, `carved ${pieceIds.length} piece(s)`);
+    const left = lot.remaining_wt_ug - totalGross;
+    db.prepare(`UPDATE stock_lots SET remaining_wt_ug = ?, status = ? WHERE id = ?`)
+      .run(left, left === 0 ? 'exhausted' : 'available', lot.id);
+    db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'stock_lot', ?, 'convert', ?, ?)`)
+      .run(actor, lot.id, JSON.stringify({ remaining: lot.remaining_wt_ug }), JSON.stringify({ remaining: left, pieceIds }));
+    return { pieceIds };
   })();
 }

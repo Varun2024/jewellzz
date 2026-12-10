@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase } from './txn';
-import { postPurchaseBill } from './inventory';
+import { postPurchaseBill, convertLot } from './inventory';
+import { tagCode } from './tagcode';
 import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
 import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';
 import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refining';
@@ -818,6 +819,75 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       db.prepare('DELETE FROM stock_lots WHERE item_id IN (?, ?)').run(itemId, silverId);
       db.prepare('DELETE FROM purchase_bills WHERE party_id = ? AND bill_no LIKE ?').run(supplierId, `%${run}`);
       db.prepare('DELETE FROM items WHERE id IN (?, ?)').run(itemId, silverId);
+    }
+  });
+
+  await step('inventory: convert lot -> tagged pieces (conserves weight)', () => {
+    const itemId = mk(`SM-CV-${run}`, `Smoke Ring ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise)
+         VALUES (?, '22k', 10000000, 10000000, ?, 650000)`).run(itemId, now).lastInsertRowid);
+      const d = (kind: 'single' | 'pair', gross: number, less: number) => ({
+        itemId, kind, qty: kind === 'pair' ? 2 : 1, stamp: '22k', grossWtUg: gross, lessWtUg: less, netWtUg: gross - less,
+        panniWtUg: 5000, labourMode: 'per_gram' as const, labourPurchaseValue: 100, labourSaleValue: 150,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 200, wastageSaleValue: 300,
+      });
+      const r = convertLot(db, { lotId, pieces: [d('single', 3_000_000, 100_000), d('pair', 4_000_000, 0)] });
+      const ps = db.prepare('SELECT * FROM pieces WHERE source_lot_id = ? ORDER BY id').all(lotId) as any[];
+      const acr = tagCode(`Smoke Ring ${run}`, '22k', 1).slice(0, -4);
+      if (r.pieceIds.length !== 2 || ps.length !== 2) throw new Error('expected 2 pieces');
+      if (ps[0].tag_code !== `${acr}0001` || ps[1].tag_code !== `${acr}0002`) throw new Error(`tags ${ps.map((p) => p.tag_code)}`);
+      if (ps[0].net_wt_ug !== 2_900_000 || ps[0].fine_wt_ug !== Math.round((2_900_000 * 9166) / 10000)) throw new Error('bad net/fine');
+      if (ps[1].kind !== 'pair' || ps[1].qty !== 2 || ps[1].gross_wt_ug !== 4_000_000) throw new Error('bad pair');
+      if (ps[0].labour_mode !== 'per_gram' || ps[0].labour_sale_value !== 150 || ps[0].wastage_purchase_value !== 200
+        || ps[0].status !== 'in_stock' || ps[0].purchase_bhav_paise !== 650000) throw new Error('bad labour/wastage/inherit');
+      const lot = db.prepare('SELECT * FROM stock_lots WHERE id = ?').get(lotId) as any;
+      if (lot.remaining_wt_ug !== 3_000_000 || lot.status !== 'available') throw new Error(`remaining ${lot.remaining_wt_ug}`);
+      const led = db.prepare(`SELECT * FROM stock_ledger WHERE ref_type = 'convert' AND ref_id = ?`).all(lotId) as any[];
+      const sum = led.reduce((a, x) => a + x.delta_wt_ug, 0);
+      if (led.length !== 3 || sum !== 0) throw new Error(`convert ledger rows=${led.length} sum=${sum}`);
+      return `2 pieces, remaining 3g, ledger net ${sum}`;
+    } finally {
+      db.prepare('DELETE FROM audit_log WHERE entity = ? AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)').run('stock_lot', itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('inventory: over-carve throws and leaves lot untouched', () => {
+    const itemId = mk(`SM-OC-${run}`, `Smoke Over ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 5000000, 5000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      const d = (gross: number) => ({
+        itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      let threw = false;
+      try { convertLot(db, { lotId, pieces: [d(3_000_000), d(2_000_001)] }); } catch { threw = true; }
+      const lot = db.prepare('SELECT remaining_wt_ug, status FROM stock_lots WHERE id = ?').get(lotId) as any;
+      const n = (db.prepare('SELECT COUNT(*) c FROM pieces WHERE item_id = ?').get(itemId) as any).c;
+      const l = (db.prepare('SELECT COUNT(*) c FROM stock_ledger WHERE item_id = ?').get(itemId) as any).c;
+      if (!threw) throw new Error('over-carve did not throw');
+      if (lot.remaining_wt_ug !== 5_000_000 || lot.status !== 'available' || n !== 0 || l !== 0) throw new Error('partial write leaked');
+      // exact fit is allowed and exhausts the lot
+      convertLot(db, { lotId, pieces: [d(3_000_000), d(2_000_000)] });
+      const after = db.prepare('SELECT remaining_wt_ug, status FROM stock_lots WHERE id = ?').get(lotId) as any;
+      if (after.remaining_wt_ug !== 0 || after.status !== 'exhausted') throw new Error('exact carve should exhaust lot');
+      return 'over-carve rejected, no partial write; exact carve exhausts lot';
+    } finally {
+      db.prepare('DELETE FROM audit_log WHERE entity = ? AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)').run('stock_lot', itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
     }
   });
 
