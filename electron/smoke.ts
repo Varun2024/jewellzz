@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase, computeLine } from './txn';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing } from './inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance } from './inventory';
 import { tagCode } from './tagcode';
 import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
 import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';

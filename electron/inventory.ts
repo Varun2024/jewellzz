@@ -264,3 +264,17 @@ export function moveStatus(db: Database.Database, input: MoveStatusInput, actor 
     return camelize<Piece>(db.prepare('SELECT * FROM pieces WHERE id = ?').get(p.id));
   })();
 }
+
+// Derived balance (replaces dropped items.stock_qty / stock_wt_mg). Read-only.
+// bulkUg: SUM(remaining_wt_ug) over ALL the item's lots (exhausted lots hold 0, so including them is harmless).
+// pieceCount: physical pieces = SUM(qty), NOT COUNT(*): a pair row (qty 2) is two physical pieces, and
+// stock_ledger.delta_qty uses p.qty the same way. pieceUg: SUM(gross_wt_ug) (a pair's gross is both pieces combined).
+// Only status='in_stock' AND active=1 pieces count (reversed pieces are active=0, sold/repair/damaged/missing are out).
+export function stockBalance(db: Database.Database, itemId: number): { bulkUg: number; pieceCount: number; pieceUg: number } {
+  const bulk = db.prepare('SELECT COALESCE(SUM(remaining_wt_ug), 0) AS v FROM stock_lots WHERE item_id = ?').get(itemId) as { v: number };
+  const pcs = db.prepare(
+    `SELECT COALESCE(SUM(qty), 0) AS n, COALESCE(SUM(gross_wt_ug), 0) AS ug
+       FROM pieces WHERE item_id = ? AND status = 'in_stock' AND active = 1`,
+  ).get(itemId) as { n: number; ug: number };
+  return { bulkUg: bulk.v, pieceCount: pcs.n, pieceUg: pcs.ug };
+}
