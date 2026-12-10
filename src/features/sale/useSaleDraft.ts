@@ -22,6 +22,7 @@ export type DraftLine = {
   wastageMode: ChargeModeT;
   wastageValue: number;
   gstPct: number;
+  pieceId?: number;            // set only by tag-scan; carried into the payload so postSale flips the piece to sold
 };
 
 // rate lookup keyed as `${category}|${stamp}` → rate ₹/g (rupees, not paise)
@@ -79,6 +80,7 @@ export function toLineInput(l: DraftLine): SaleLineInput {
     wastageMode: l.wastageMode,
     wastageValue,
     gstBp: Math.round(l.gstPct * 100),
+    ...(l.pieceId !== undefined ? { pieceId: l.pieceId } : {}),
   };
 }
 
