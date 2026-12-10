@@ -745,6 +745,43 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     }
   });
 
+  // ── opening-stock backfill (migration 0012 SQL, scoped to one synthetic item)
+  await step('migration 0012: opening lot + ledger row mirror item stock', () => {
+    const itemId = (db.prepare(
+      `INSERT INTO items (sku, name, category, unit, stamp, hsn, gst_bp, labour_mode, wastage_mode, stock_qty, stock_wt_ug)
+       VALUES (?, ?, 'gold', 'gms', '22k', '7113', 300, 'pct', 'pct', 3, 7500000) RETURNING id`,
+    ).get(`SM-OPEN-${run}`, `Smoke Open ${run}`) as any).id;
+    try {
+      // same statements as db/migrations/0012_opening_stock.sql, filtered to this item
+      db.prepare(
+        `INSERT INTO stock_lots (item_id, purchase_bill_id, stamp, received_wt_ug, remaining_wt_ug,
+                                 panni_wt_ug, fine_wt_ug, purchase_date, purchase_bhav_paise, status)
+         SELECT id, NULL, COALESCE(stamp, ''), stock_wt_ug, stock_wt_ug, 0, 0, created_at, 0, 'available'
+         FROM items WHERE id = ? AND (stock_wt_ug > 0 OR stock_qty > 0)`,
+      ).run(itemId);
+      db.prepare(
+        `INSERT INTO stock_ledger (ts, actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+         SELECT unixepoch(), 'system', l.item_id, l.id, NULL, 'adjust', 0, i.stock_wt_ug, i.stock_qty, 'opening stock'
+         FROM stock_lots l JOIN items i ON i.id = l.item_id
+         WHERE l.item_id = ? AND l.purchase_bill_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM stock_ledger s WHERE s.lot_id = l.id)`,
+      ).run(itemId);
+      const lot = db.prepare('SELECT * FROM stock_lots WHERE item_id = ?').get(itemId) as any;
+      if (!lot || lot.remaining_wt_ug !== 7_500_000 || lot.status !== 'available' || lot.stamp !== '22k') throw new Error(`bad lot ${JSON.stringify(lot)}`);
+      const led = db.prepare('SELECT * FROM stock_ledger WHERE item_id = ?').all(itemId) as any[];
+      if (led.length !== 1) throw new Error(`expected 1 ledger row, got ${led.length}`);
+      const l = led[0];
+      if (l.ref_type !== 'adjust' || l.note !== 'opening stock' || l.delta_wt_ug !== 7_500_000 || l.delta_qty !== 3 || l.lot_id !== lot.id) {
+        throw new Error(`bad ledger ${JSON.stringify(l)}`);
+      }
+      return 'opening lot + ledger ok';
+    } finally {
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
   // ── cleanup smoke rows so re-runs stay clean
   await step('cleanup: remove smoke test rows', () => {
     const parties = [customerId, interCustomerId, supplierId].filter(Boolean);
