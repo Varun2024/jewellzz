@@ -5,7 +5,7 @@
 ## Money & weight
 
 - All monetary amounts stored as **integers in paise** (₹1 = 100). Never float.
-- All weights stored as **integers in milligrams** (1 g = 1000). Never float.
+- All weights stored as **integers in micrograms (µg)** (1 g = 1,000,000; 1 carat = 200,000). Never float.
 - Display-layer conversion only. Never arithmetic on displayed strings.
 - GST rates stored as basis points (300 = 3.00%).
 
