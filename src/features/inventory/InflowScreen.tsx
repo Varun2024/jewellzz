@@ -4,11 +4,11 @@
 import { useEffect, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useMutation, errText } from '@/lib/useAsync';
-import { rupeesToPaise, fmtPaise } from '@/lib/format';
-import { gramsToUg, ugToGrams } from '@shared/weight';
+import { rupeesToPaise } from '@/lib/format';
+import { gramsToUg } from '@shared/weight';
 import type { Item, Party } from '@shared/ipc';
 import type { PurchaseBillInput } from '@shared/inventory';
-import { Sheet, Button, Field, Progress, toast } from '@/components/ui';
+import { Sheet, Button, Field, Progress, Weight, InlineAlert, toast } from '@/components/ui';
 import { CategoryBadge } from '@/components/CategoryBadge';
 import { STAMPS } from '@/features/items/ItemsScreen';
 
@@ -16,13 +16,18 @@ type Line = {
   key: string;
   item: Item;
   stamp: string;
-  receivedG: number;
-  panniG: number;
-  bhavRupees: number;
+  receivedG: string;
+  panniG: string;
+  bhavRupees: string;
 };
 
 const isMetal = (c: string) => c === 'gold' || c === 'silver';
 const todayStr = () => new Date().toLocaleDateString('en-CA');
+// Raw-string numeric entry: accept digits with at most `dp` decimals, so "0." / "0.5" survive typing.
+const decInput = (v: string, dp: number, set: (v: string) => void) => {
+  if (new RegExp(`^\\d*\\.?\\d{0,${dp}}$`).test(v)) set(v);
+};
+const num = (v: string) => Number(v) || 0;
 const dateToSecs = (d: string) => Math.floor(new Date(`${d}T00:00:00`).getTime() / 1000);
 
 export function InflowScreen() {
@@ -64,7 +69,7 @@ export function InflowScreen() {
     setLines((ls) => [...ls, {
       key: `${it.id}-${Date.now()}`, item: it,
       stamp: isMetal(it.category) ? (it.stamp ?? STAMPS[it.category]?.[0] ?? '') : '',
-      receivedG: 0, panniG: 0, bhavRupees: 0,
+      receivedG: '', panniG: '', bhavRupees: '',
     }]);
     setPickItemId('');
   }
@@ -76,12 +81,13 @@ export function InflowScreen() {
     setErr(''); postMut.clearError();
     if (!partyId) return setErr('supplier required');
     if (!billNo.trim()) return setErr('bill no required');
+    if (!billDate) return setErr('bill date required');
     if (lines.length === 0) return setErr('at least one line');
     for (const l of lines) {
       const n = `${l.item.sku} — ${l.item.name}`;
       if (isMetal(l.item.category) && !l.stamp.trim()) return setErr(`${n}: stamp required`);
-      if (gramsToUg(l.receivedG) < 1) return setErr(`${n}: received weight required`);
-      if (gramsToUg(l.panniG) >= gramsToUg(l.receivedG)) return setErr(`${n}: panni must be less than received`);
+      if (gramsToUg(num(l.receivedG)) < 1) return setErr(`${n}: received weight required`);
+      if (gramsToUg(num(l.panniG)) >= gramsToUg(num(l.receivedG))) return setErr(`${n}: panni must be less than received`);
     }
     const purchaseDate = dateToSecs(billDate);
     const payload: PurchaseBillInput = {
@@ -89,9 +95,9 @@ export function InflowScreen() {
       lines: lines.map((l) => ({
         itemId: l.item.id,
         stamp: isMetal(l.item.category) ? l.stamp.trim() : null,
-        receivedWtUg: gramsToUg(l.receivedG),
-        panniWtUg: gramsToUg(l.panniG),
-        purchaseBhavPaise: rupeesToPaise(l.bhavRupees),
+        receivedWtUg: gramsToUg(num(l.receivedG)),
+        panniWtUg: gramsToUg(num(l.panniG)),
+        purchaseBhavPaise: rupeesToPaise(num(l.bhavRupees)),
         purchaseDate,
       })),
     };
@@ -145,15 +151,18 @@ export function InflowScreen() {
           </div>
         ) : (
           <table className="table">
+            <colgroup>
+              <col /><col width="110" /><col width="130" /><col width="130" /><col width="130" /><col width="130" /><col width="48" />
+            </colgroup>
             <thead>
               <tr>
                 <th>Item</th>
-                <th style={{ width: 110 }}>Stamp</th>
-                <th className="num" style={{ width: 120 }}>Received g</th>
-                <th className="num" style={{ width: 110 }}>Panni g</th>
-                <th className="num" style={{ width: 110 }}>Net g</th>
-                <th className="num" style={{ width: 110 }}>Bhav ₹</th>
-                <th style={{ width: 28 }} />
+                <th>Stamp</th>
+                <th className="num">Received g</th>
+                <th className="num">Panni g</th>
+                <th className="num">Net g</th>
+                <th className="num">Bhav ₹</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -165,7 +174,7 @@ export function InflowScreen() {
                   </td>
                   <td>
                     {isMetal(l.item.category) ? (
-                      <select className="input" style={{ height: 24 }} value={l.stamp}
+                      <select className="input" value={l.stamp}
                               onChange={(e) => upd(l.key, { stamp: e.target.value })}>
                         {!(STAMPS[l.item.category] ?? []).includes(l.stamp) && <option value={l.stamp}>{l.stamp || '— stamp —'}</option>}
                         {(STAMPS[l.item.category] ?? []).map((s) => <option key={s} value={s}>{s}</option>)}
@@ -173,24 +182,23 @@ export function InflowScreen() {
                     ) : <span style={{ color: 'var(--text-faint)' }}>—</span>}
                   </td>
                   <td className="num">
-                    <input className="input input--num" style={{ width: 96, height: 24 }} type="number" step="0.00001" min="0"
-                           value={l.receivedG} onChange={(e) => upd(l.key, { receivedG: Number(e.target.value) || 0 })} />
+                    <input className="input input--num" inputMode="decimal"
+                           value={l.receivedG} onChange={(e) => decInput(e.target.value, 5, (v) => upd(l.key, { receivedG: v }))} />
                   </td>
                   <td className="num">
-                    <input className="input input--num" style={{ width: 88, height: 24 }} type="number" step="0.00001" min="0"
-                           value={l.panniG} onChange={(e) => upd(l.key, { panniG: Number(e.target.value) || 0 })} />
-                  </td>
-                  <td className="num" style={{ fontFamily: 'var(--font-mono)' }}>
-                    {ugToGrams(Math.max(0, gramsToUg(l.receivedG) - gramsToUg(l.panniG)))}
+                    <input className="input input--num" inputMode="decimal"
+                           value={l.panniG} onChange={(e) => decInput(e.target.value, 5, (v) => upd(l.key, { panniG: v }))} />
                   </td>
                   <td className="num">
-                    <input className="input input--num" style={{ width: 88, height: 24 }} type="number" step="0.01" min="0"
-                           title={fmtPaise(rupeesToPaise(l.bhavRupees))}
-                           value={l.bhavRupees} onChange={(e) => upd(l.key, { bhavRupees: Number(e.target.value) || 0 })} />
+                    <Weight ug={Math.max(0, gramsToUg(num(l.receivedG)) - gramsToUg(num(l.panniG)))} fractionDigits={5} />
                   </td>
                   <td className="num">
-                    <button onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label="remove line"
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-faint)', fontSize: 16, lineHeight: 1 }}>×</button>
+                    <input className="input input--num" inputMode="decimal"
+                           value={l.bhavRupees} onChange={(e) => decInput(e.target.value, 2, (v) => upd(l.key, { bhavRupees: v }))} />
+                  </td>
+                  <td className="num">
+                    <Button variant="link" aria-label="remove line"
+                            onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>×</Button>
                   </td>
                 </tr>
               ))}
@@ -200,22 +208,13 @@ export function InflowScreen() {
       </Sheet>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <Button variant="primary" onClick={post} disabled={postMut.loading} style={{ height: 40, fontSize: 'var(--t-md)' }}>
+        <Button variant="primary" onClick={post} disabled={postMut.loading}>
           {postMut.loading ? 'Posting…' : 'Post bill'}
         </Button>
       </div>
 
       {err && <InlineAlert message={err} onDismiss={() => setErr('')} />}
       {postMut.error && <InlineAlert message={postMut.error} onDismiss={postMut.clearError} />}
-    </div>
-  );
-}
-
-function InlineAlert({ message, onDismiss }: { message: string; onDismiss?: () => void }) {
-  return (
-    <div className="alert">
-      <span style={{ whiteSpace: 'pre-wrap' }}>{message}</span>
-      {onDismiss && <button className="alert__dismiss" onClick={onDismiss} aria-label="dismiss">×</button>}
     </div>
   );
 }
