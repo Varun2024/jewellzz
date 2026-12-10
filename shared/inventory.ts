@@ -71,3 +71,13 @@ export type MoveStatusInput = z.infer<typeof MoveStatusInput>;
 
 export const AuditInput = z.object({ seenTagCodes: z.array(z.string().min(1)) });
 export type AuditInput = z.infer<typeof AuditInput>;
+
+export type Piece = {
+  id: number; itemId: number; sourceLotId: number | null; tagCode: string; kind: 'single' | 'pair'; qty: number;
+  stamp: string | null; grossWtUg: number; lessWtUg: number; netWtUg: number; panniWtUg: number; fineWtUg: number;
+  labourMode: string; labourPurchaseValue: number; labourSaleValue: number;
+  wastageMode: string; wastagePurchaseValue: number; wastageSaleValue: number;
+  purchaseDate: number; purchaseBhavPaise: number;
+  status: 'in_stock' | 'sold' | 'repair' | 'damaged' | 'missing';
+  statusRefType: string | null; statusRefId: number | null; active: number; createdAt: number; updatedAt: number;
+};

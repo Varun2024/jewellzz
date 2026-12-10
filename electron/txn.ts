@@ -126,6 +126,7 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
         l.wastageMode, l.wastageValue, c.wastagePaise,
         c.taxablePaise, l.gstBp, c.cgstPaise, c.sgstPaise, c.igstPaise, c.totalPaise);
       decStock.run(l.qty, l.weightUg, l.itemId);
+      releaseSoldStock(db, l, saleRow.id, billNo);
       if (l.weightUg > 0 && (l.category === 'gold' || l.category === 'silver' || l.category === 'stone')) {
         insertMetal.run(ts, saleRow.id, sale.partyId, l.category, l.stamp ?? '', l.weightUg, `sale ${billNo}`);
       }
@@ -171,6 +172,45 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
 
     return { id: saleRow.id, billNo, totalPaise: total, balancePaise: balance };
   })();
+}
+
+// Tagged-piece / bulk-lot stock exit for one sale line. Runs INSIDE postSale's txn (no nested txn);
+// any throw rolls back the whole sale. Legacy lines (no pieceId/lotId) are a no-op.
+function releaseSoldStock(db: Database.Database, l: SaleLineInput, saleId: number, billNo: string): void {
+  if (l.pieceId === undefined && l.lotId === undefined) return;
+  if (l.pieceId !== undefined && l.lotId !== undefined) throw new Error('sale line cannot carry both pieceId and lotId');
+  const insLedger = db.prepare(
+    `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+     VALUES ('system', ?, ?, ?, 'sale', ?, ?, ?, ?)`);
+  if (l.pieceId !== undefined) {
+    const p = db.prepare('SELECT id, item_id, tag_code, status, active, gross_wt_ug, qty FROM pieces WHERE id = ?').get(l.pieceId) as
+      | { id: number; item_id: number; tag_code: string; status: string; active: number; gross_wt_ug: number; qty: number }
+      | undefined;
+    if (!p) throw new Error(`piece ${l.pieceId} not found`);
+    // double-spend guard: only a live, in-stock piece can be sold
+    if (p.status !== 'in_stock' || p.active !== 1) {
+      throw new Error(`piece ${p.tag_code} cannot be sold (status ${p.status}, active ${p.active})`);
+    }
+    if (p.item_id !== l.itemId) throw new Error(`piece ${p.tag_code} does not belong to item ${l.itemId}`);
+    // status='in_stock' in the WHERE makes the flip itself atomic; 0 changes => someone else sold it
+    const r = db.prepare(
+      `UPDATE pieces SET status = 'sold', status_ref_type = 'sale', status_ref_id = ?, updated_at = unixepoch()
+       WHERE id = ? AND status = 'in_stock' AND active = 1`).run(saleId, p.id);
+    if (r.changes !== 1) throw new Error(`piece ${p.tag_code} was sold concurrently`);
+    insLedger.run(p.item_id, null, p.id, saleId, -p.gross_wt_ug, -p.qty, `sale ${billNo} ${p.tag_code}`);
+    return;
+  }
+  const lot = db.prepare('SELECT id, item_id, remaining_wt_ug FROM stock_lots WHERE id = ?').get(l.lotId) as
+    | { id: number; item_id: number; remaining_wt_ug: number }
+    | undefined;
+  if (!lot) throw new Error(`lot ${l.lotId} not found`);
+  if (lot.item_id !== l.itemId) throw new Error(`lot ${lot.id} does not belong to item ${l.itemId}`);
+  if (l.weightUg > lot.remaining_wt_ug) {
+    throw new Error(`cannot sell ${l.weightUg}µg from lot ${lot.id}: only ${lot.remaining_wt_ug}µg remaining`);
+  }
+  const left = lot.remaining_wt_ug - l.weightUg;
+  db.prepare('UPDATE stock_lots SET remaining_wt_ug = ?, status = ? WHERE id = ?').run(left, left === 0 ? 'exhausted' : 'available', lot.id);
+  insLedger.run(lot.item_id, lot.id, null, saleId, -l.weightUg, -l.qty, `sale ${billNo} bulk`);
 }
 
 // ─── PURCHASE ───────────────────────────────────────────────────────────

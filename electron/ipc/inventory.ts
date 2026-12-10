@@ -2,7 +2,7 @@ import type { IpcMain } from 'electron';
 import { z } from 'zod';
 import { getDb } from '../db';
 import { currentActor } from '../auth';
-import { postPurchaseBill, convertLot, reverseConvert } from '../inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag } from '../inventory';
 import { CH } from '../../shared/ipc';
 import { PurchaseBillInput, ConvertInput } from '../../shared/inventory';
 import { on } from './_shared';
@@ -11,4 +11,5 @@ export function register(ipc: IpcMain): void {
   on(ipc, CH.billsCreate, PurchaseBillInput, (p) => postPurchaseBill(getDb(), p, currentActor()));
   on(ipc, CH.convertLot, ConvertInput, (p) => convertLot(getDb(), p, currentActor()));
   on(ipc, CH.reverseConvert, z.object({ pieceId: z.number().int().positive() }), (p) => reverseConvert(getDb(), p.pieceId, currentActor()));
+  on(ipc, CH.pieceByTag, z.object({ tagCode: z.string().min(1).max(60) }), (p) => pieceByTag(getDb(), p.tagCode));
 }

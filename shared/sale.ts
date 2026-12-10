@@ -16,6 +16,9 @@ export const SaleLineInput = z.object({
   wastageMode: ChargeMode,
   wastageValue: z.number().int().min(0).default(0),
   gstBp: z.number().int().min(0).max(10000).default(300),
+  // tagged-piece line (pieceId) | bulk line off a lot (lotId) | legacy untagged (neither). Never both.
+  pieceId: z.number().int().positive().optional(),
+  lotId: z.number().int().positive().optional(),
 });
 export type SaleLineInput = z.infer<typeof SaleLineInput>;
 

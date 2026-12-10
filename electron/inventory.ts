@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { fineWeightUg } from '../shared/purity';
-import type { PurchaseBillInput, ConvertInput } from '../shared/inventory';
+import type { PurchaseBillInput, ConvertInput, Piece } from '../shared/inventory';
+import { camelize } from './mappers';
 import { tagCode } from './tagcode';
 
 // Purchase inflow: one bill -> one untagged bulk lot per line. Single transaction, append-only ledger.
@@ -183,4 +184,10 @@ export function reverseConvert(db: Database.Database, pieceId: number, actor = '
       .run(actor, pieceId, JSON.stringify({ active: 1, lotRemaining: before }), JSON.stringify({ active: 0, lotId }));
     return { lotId };
   })();
+}
+
+// Scan lookup: piece by its unique tag code (any status/active — caller decides if it is sellable).
+export function pieceByTag(db: Database.Database, tagCode: string): Piece | null {
+  const row = db.prepare('SELECT * FROM pieces WHERE tag_code = ?').get(tagCode);
+  return row ? camelize<Piece>(row) : null;
 }

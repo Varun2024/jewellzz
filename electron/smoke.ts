@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
-import { postSale, postPurchase } from './txn';
-import { postPurchaseBill, convertLot, reverseConvert } from './inventory';
+import { postSale, postPurchase, computeLine } from './txn';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag } from './inventory';
 import { tagCode } from './tagcode';
 import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
 import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';
@@ -935,6 +935,91 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     } finally {
       db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
       db.prepare('DELETE FROM audit_log WHERE entity = ? AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)').run('stock_lot', itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('inventory: scan -> sell tagged piece; money unchanged; double-sell rejected', () => {
+    const itemId = mk(`SM-SL-${run}`, `Smoke Sell ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const saleIds: number[] = [];
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      db.prepare('UPDATE items SET stock_qty = 5, stock_wt_ug = 50000000 WHERE id = ?').run(itemId);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 10000000, 10000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      const d = (gross: number) => ({
+        itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const { pieceIds } = convertLot(db, { lotId, pieces: [d(3_000_000)] });
+      const pieceId = pieceIds[0];
+      const scanned = pieceByTag(db, (db.prepare('SELECT tag_code FROM pieces WHERE id = ?').get(pieceId) as any).tag_code);
+      if (!scanned || scanned.id !== pieceId || scanned.status !== 'in_stock') throw new Error('pieceByTag failed');
+      if (pieceByTag(db, `NOPE-${run}`) !== null) throw new Error('pieceByTag should return null for unknown tag');
+      const line = {
+        itemId, description: 'Smoke tagged ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+        qty: 1, weightUg: 3_000_000, ratePaise: 600000,
+        makingMode: 'pct' as const, makingValue: 1000, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300,
+      };
+      const sale = (extra: object) => postSale(db, {
+        partyId: customerId, notes: 'smoke piece sale', discountPaise: 0, roundOffPaise: 0, lines: [{ ...line, ...extra }], payments: [],
+      });
+      // metal 3g@6000=18000.00 + making 10% 1800.00 = 19800.00; gst 3% 594.00; total 20394.00
+      const expected = computeLine(line, false).totalPaise;
+      if (expected !== 2_039_400) throw new Error(`computeLine expected 2039400 got ${expected}`);
+      const res = sale({ pieceId });
+      saleIds.push(res.id);
+      if (res.totalPaise !== expected) throw new Error(`sale total ${res.totalPaise} != ${expected}`);
+      const p = db.prepare('SELECT status, status_ref_type, status_ref_id, active FROM pieces WHERE id = ?').get(pieceId) as any;
+      if (p.status !== 'sold' || p.status_ref_type !== 'sale' || p.status_ref_id !== res.id || p.active !== 1) throw new Error(`piece ${JSON.stringify(p)}`);
+      const led = db.prepare(`SELECT delta_wt_ug, delta_qty FROM stock_ledger WHERE ref_type = 'sale' AND ref_id = ? AND piece_id = ?`).all(res.id, pieceId) as any[];
+      if (led.length !== 1 || led[0].delta_wt_ug !== -3_000_000 || led[0].delta_qty !== -1) throw new Error(`sale ledger ${JSON.stringify(led)}`);
+      const lot = db.prepare('SELECT remaining_wt_ug FROM stock_lots WHERE id = ?').get(lotId) as any;
+      if (lot.remaining_wt_ug !== 7_000_000) throw new Error('piece sale must not touch lot');
+
+      // double-sell: must throw, sale rolled back, nothing changed
+      const salesBefore = (db.prepare('SELECT COUNT(*) c FROM sales WHERE party_id = ?').get(customerId) as any).c;
+      const ledBefore = (db.prepare('SELECT COUNT(*) c FROM stock_ledger WHERE item_id = ?').get(itemId) as any).c;
+      const nextNo = (db.prepare(`SELECT value FROM settings WHERE key = 'bill_next_no'`).get() as any).value;
+      let threw = false;
+      try { sale({ pieceId }); } catch { threw = true; }
+      const after = db.prepare('SELECT status, status_ref_id FROM pieces WHERE id = ?').get(pieceId) as any;
+      const salesAfter = (db.prepare('SELECT COUNT(*) c FROM sales WHERE party_id = ?').get(customerId) as any).c;
+      const ledAfter = (db.prepare('SELECT COUNT(*) c FROM stock_ledger WHERE item_id = ?').get(itemId) as any).c;
+      const nextNoAfter = (db.prepare(`SELECT value FROM settings WHERE key = 'bill_next_no'`).get() as any).value;
+      if (!threw) throw new Error('double-sell did not throw');
+      if (after.status !== 'sold' || after.status_ref_id !== res.id || salesAfter !== salesBefore || ledAfter !== ledBefore || nextNoAfter !== nextNo) {
+        throw new Error('double-sell leaked a write');
+      }
+
+      // bulk line: sell 2g off the lot; over-sell throws
+      const bulk = sale({ lotId, weightUg: 2_000_000 });
+      saleIds.push(bulk.id);
+      const lot2 = db.prepare('SELECT remaining_wt_ug, status FROM stock_lots WHERE id = ?').get(lotId) as any;
+      const bl = db.prepare(`SELECT delta_wt_ug FROM stock_ledger WHERE ref_type = 'sale' AND ref_id = ? AND lot_id = ?`).all(bulk.id, lotId) as any[];
+      if (lot2.remaining_wt_ug !== 5_000_000 || bl.length !== 1 || bl[0].delta_wt_ug !== -2_000_000) throw new Error('bulk sale bookkeeping wrong');
+      let over = false;
+      try { sale({ lotId, weightUg: 5_000_001 }); } catch { over = true; }
+      const lot3 = db.prepare('SELECT remaining_wt_ug FROM stock_lots WHERE id = ?').get(lotId) as any;
+      if (!over || lot3.remaining_wt_ug !== 5_000_000) throw new Error('bulk over-sell not rejected cleanly');
+      let both = false;
+      try { sale({ lotId, pieceId }); } catch { both = true; }
+      if (!both) throw new Error('pieceId+lotId line not rejected');
+      return `piece sold, total ${res.totalPaise} == computeLine, ledger -3g/-1, double-sell + over-sell + both-ids rejected`;
+    } finally {
+      for (const id of saleIds) {
+        db.prepare(`DELETE FROM party_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);
+        db.prepare(`DELETE FROM metal_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);
+        db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sales WHERE id = ?').run(id);
+      }
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
       db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
