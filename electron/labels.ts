@@ -37,15 +37,26 @@ async function barcode(sku: string): Promise<Buffer> {
 
 export async function printLabels(
   db: Database.Database,
-  input: { itemIds: number[]; copies?: number },
+  input: { itemIds?: number[]; pieceIds?: number[]; copies?: number },
 ): Promise<{ path: string; count: number }> {
-  const { itemIds, copies = 1 } = input;
-  if (itemIds.length === 0) throw new Error('no items selected');
+  const { itemIds = [], pieceIds = [], copies = 1 } = input;
+  if (itemIds.length === 0 && pieceIds.length === 0) throw new Error('no items selected');
 
-  const items = db.prepare(
-    `SELECT id, sku, name, category, stamp, unit, stock_wt_ug as stockWtUg
-     FROM items WHERE id IN (${itemIds.map(() => '?').join(',')})`,
-  ).all(...itemIds) as any[];
+  const items: any[] = [];
+  if (itemIds.length > 0) {
+    items.push(...db.prepare(
+      `SELECT id, sku, name, category, stamp, unit, stock_wt_ug as stockWtUg
+       FROM items WHERE id IN (${itemIds.map(() => '?').join(',')})`,
+    ).all(...itemIds));
+  }
+  // Tag labels: same layout, barcode/SKU line is the piece's tag_code, weight is the piece gross.
+  if (pieceIds.length > 0) {
+    items.push(...db.prepare(
+      `SELECT p.id, p.tag_code AS sku, i.name, i.category, p.stamp, i.unit, p.gross_wt_ug AS stockWtUg
+       FROM pieces p JOIN items i ON i.id = p.item_id
+       WHERE p.id IN (${pieceIds.map(() => '?').join(',')}) ORDER BY p.id`,
+    ).all(...pieceIds));
+  }
 
   // expand by copies
   const labels: typeof items = [];

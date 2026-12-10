@@ -4,10 +4,19 @@ import { getDb } from '../db';
 import { currentActor } from '../auth';
 import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance } from '../inventory';
 import { CH } from '../../shared/ipc';
-import { PurchaseBillInput, ConvertInput, MoveStatusInput, AuditInput, AuditConfirmInput } from '../../shared/inventory';
+import { PurchaseBillInput, ConvertInput, type OpenLot, MoveStatusInput, AuditInput, AuditConfirmInput } from '../../shared/inventory';
+import { camelize } from '../mappers';
 import { on } from './_shared';
 
 export function register(ipc: IpcMain): void {
+  on(ipc, CH.lotsList, null, () =>
+    getDb().prepare(
+      `SELECT l.id, l.item_id, l.stamp, l.remaining_wt_ug, l.received_wt_ug, l.purchase_date,
+              i.name AS item_name, i.sku AS item_sku
+       FROM stock_lots l JOIN items i ON i.id = l.item_id
+       WHERE l.remaining_wt_ug > 0 ORDER BY l.id DESC`,
+    ).all().map((r) => camelize<OpenLot>(r)),
+  );
   on(ipc, CH.billsCreate, PurchaseBillInput, (p) => postPurchaseBill(getDb(), p, currentActor()));
   on(ipc, CH.convertLot, ConvertInput, (p) => convertLot(getDb(), p, currentActor()));
   on(ipc, CH.reverseConvert, z.object({ pieceId: z.number().int().positive() }), (p) => reverseConvert(getDb(), p.pieceId, currentActor()));

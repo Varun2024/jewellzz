@@ -84,3 +84,8 @@ export type Piece = {
   status: 'in_stock' | 'sold' | 'repair' | 'damaged' | 'missing';
   statusRefType: string | null; statusRefId: number | null; active: number; createdAt: number; updatedAt: number;
 };
+
+export type OpenLot = {
+  id: number; itemId: number; stamp: string | null; remainingWtUg: number; receivedWtUg: number;
+  purchaseDate: number; itemName: string; itemSku: string;
+};

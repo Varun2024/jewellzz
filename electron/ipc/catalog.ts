@@ -77,7 +77,8 @@ export function register(ipc: IpcMain): void {
   });
 
   on(ipc, CH.labelsPrint, z.object({
-    itemIds: z.array(z.number().int()).min(1),
+    itemIds: z.array(z.number().int()).default([]),
+    pieceIds: z.array(z.number().int()).default([]),
     copies: z.number().int().min(1).max(50).default(1),
-  }), async (p) => printLabels(getDb(), p));
+  }).refine((v) => v.itemIds.length + v.pieceIds.length > 0, { message: 'no items selected' }), async (p) => printLabels(getDb(), p));
 }

@@ -7,10 +7,11 @@ import { useMutation, errText } from '@/lib/useAsync';
 import { rupeesToPaise } from '@/lib/format';
 import { gramsToUg } from '@shared/weight';
 import type { Item, Party } from '@shared/ipc';
-import type { PurchaseBillInput } from '@shared/inventory';
+import type { PurchaseBillInput, OpenLot } from '@shared/inventory';
 import { Sheet, Button, Field, Progress, Weight, InlineAlert, toast } from '@/components/ui';
 import { CategoryBadge } from '@/components/CategoryBadge';
 import { STAMPS } from '@/features/items/ItemsScreen';
+import { ConvertModal } from './ConvertModal';
 
 type Line = {
   key: string;
@@ -42,9 +43,14 @@ export function InflowScreen() {
   const [lines, setLines] = useState<Line[]>([]);
   const [pickItemId, setPickItemId] = useState<number | ''>('');
   const [err, setErr] = useState('');
+  const [lots, setLots] = useState<OpenLot[]>([]);
+  const [convertLot, setConvertLot] = useState<OpenLot | null>(null);
   const postMut = useMutation<PurchaseBillInput, { billId: number; lotIds: number[] }>(
     (p) => invoke(CH.billsCreate, p),
   );
+
+  const loadLots = () => invoke<OpenLot[]>(CH.lotsList).then(setLots).catch((e) => setErr(errText(e)));
+  useEffect(() => { loadLots(); }, []);
 
   useEffect(() => {
     (async () => {
@@ -104,12 +110,19 @@ export function InflowScreen() {
     try {
       const res = await postMut.run(payload);
       toast.success(`Bill ${payload.billNo} posted — ${res.lotIds.length} lot${res.lotIds.length === 1 ? '' : 's'} created`);
-      setLines([]); setBillNo('');
+      setLines([]); setBillNo(''); loadLots();
     } catch { /* surfaced via postMut.error */ }
   }
 
   if (bootLoading) return <Progress />;
   if (bootErr) return <InlineAlert message={bootErr} onDismiss={() => window.location.reload()} />;
+
+  if (convertLot) {
+    return (
+      <ConvertModal lot={convertLot} onClose={() => setConvertLot(null)}
+                    onDone={() => { setConvertLot(null); loadLots(); }} />
+    );
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s4)' }}>
@@ -212,6 +225,32 @@ export function InflowScreen() {
           {postMut.loading ? 'Posting…' : 'Post bill'}
         </Button>
       </div>
+
+      <Sheet title="Open lots" flush>
+        {lots.length === 0 ? (
+          <div style={{ padding: 'var(--s6) var(--s4)', textAlign: 'center', color: 'var(--text-mute)', fontSize: 'var(--t-sm)' }}>
+            No bulk lots with weight remaining.
+          </div>
+        ) : (
+          <table className="table">
+            <colgroup><col width="70" /><col /><col width="110" /><col width="150" /><col width="110" /></colgroup>
+            <thead>
+              <tr><th>Lot</th><th>Item</th><th>Stamp</th><th className="num">Remaining g</th><th /></tr>
+            </thead>
+            <tbody>
+              {lots.map((l) => (
+                <tr key={l.id}>
+                  <td>#{l.id}</td>
+                  <td>{l.itemName} <span style={{ color: 'var(--text-mute)' }}>{l.itemSku}</span></td>
+                  <td>{l.stamp ?? '—'}</td>
+                  <td className="num"><Weight ug={l.remainingWtUg} fractionDigits={5} /></td>
+                  <td className="num"><Button onClick={() => setConvertLot(l)}>Convert</Button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Sheet>
 
       {err && <InlineAlert message={err} onDismiss={() => setErr('')} />}
       {postMut.error && <InlineAlert message={postMut.error} onDismiss={postMut.clearError} />}
