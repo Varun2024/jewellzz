@@ -16,7 +16,7 @@ import { CH, invoke } from '@/lib/ipc';
 import type { MetalRate } from '@shared/ipc';
 import { PartiesScreen } from '@/features/parties/PartiesScreen';
 import { ItemsScreen } from '@/features/items/ItemsScreen';
-import { StockScreen } from '@/features/stock/StockScreen';
+import { StockScreen } from '@/features/inventory/StockScreen';
 import { SaleScreen } from '@/features/sale/SaleScreen';
 import { PurchaseScreen } from '@/features/purchase/PurchaseScreen';
 import { LedgersScreen } from '@/features/ledgers/LedgersScreen';

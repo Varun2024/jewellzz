@@ -4,7 +4,7 @@ import { getDb } from '../db';
 import { currentActor } from '../auth';
 import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance } from '../inventory';
 import { CH } from '../../shared/ipc';
-import { PurchaseBillInput, ConvertInput, type OpenLot, MoveStatusInput, AuditInput, AuditConfirmInput } from '../../shared/inventory';
+import { PurchaseBillInput, ConvertInput, type OpenLot, type Piece, MoveStatusInput, AuditInput, AuditConfirmInput } from '../../shared/inventory';
 import { camelize } from '../mappers';
 import { on } from './_shared';
 
@@ -16,6 +16,11 @@ export function register(ipc: IpcMain): void {
        FROM stock_lots l JOIN items i ON i.id = l.item_id
        WHERE l.remaining_wt_ug > 0 ORDER BY l.id DESC`,
     ).all().map((r) => camelize<OpenLot>(r)),
+  );
+  // Read-only: all pieces of one design (any status), newest first.
+  on(ipc, CH.piecesList, z.object({ itemId: z.number().int().positive() }), (p) =>
+    getDb().prepare('SELECT * FROM pieces WHERE item_id = ? AND active = 1 ORDER BY id DESC LIMIT 1000')
+      .all(p.itemId).map((r) => camelize<Piece>(r)),
   );
   on(ipc, CH.billsCreate, PurchaseBillInput, (p) => postPurchaseBill(getDb(), p, currentActor()));
   on(ipc, CH.convertLot, ConvertInput, (p) => convertLot(getDb(), p, currentActor()));
