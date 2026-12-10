@@ -16,9 +16,13 @@ export function register(ipc: IpcMain): void {
       .prepare(
         `INSERT INTO items (sku, name, category, unit, stamp, hsn, gst_bp,
                             labour_mode, labour_value, wastage_mode, wastage_value,
+                            labour_purchase_value, labour_sale_value,
+                            wastage_purchase_value, wastage_sale_value,
                             stock_qty, stock_wt_ug)
          VALUES (@sku, @name, @category, @unit, @stamp, @hsn, @gstBp,
                  @labourMode, @labourValue, @wastageMode, @wastageValue,
+                 @labourPurchaseValue, @labourSaleValue,
+                 @wastagePurchaseValue, @wastageSaleValue,
                  @stockQty, @stockWtUg)
          RETURNING *`,
       )
@@ -43,7 +47,8 @@ export function register(ipc: IpcMain): void {
              gst_bp=@gstBp,
              labour_mode=@labourMode, labour_value=@labourValue,
              wastage_mode=@wastageMode, wastage_value=@wastageValue,
-             stock_qty=@stockQty, stock_wt_ug=@stockWtUg,
+             labour_purchase_value=@labourPurchaseValue, labour_sale_value=@labourSaleValue,
+             wastage_purchase_value=@wastagePurchaseValue, wastage_sale_value=@wastageSaleValue,
              updated_at=unixepoch()
            WHERE id=@id RETURNING *`,
         )
