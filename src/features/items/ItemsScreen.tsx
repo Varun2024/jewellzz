@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
+import { fmtPaise } from '@/lib/format';
 import { CategoryBadge } from '@/components/CategoryBadge';
 import type { Item, ItemInput } from '@shared/ipc';
 import {
@@ -15,9 +16,9 @@ const EMPTY: Form = {
   sku: '', name: '',
   category: 'gold', unit: 'gms', stamp: '22k',
   hsn: '7113', gstBp: 300,
-  labourMode: 'pct', labourValue: 0,
-  wastageMode: 'pct', wastageValue: 0,
-  labourPurchaseValue: 0, labourSaleValue: 0, wastagePurchaseValue: 0, wastageSaleValue: 0,
+  labourMode: 'pct', labourValue: 1000,
+  wastageMode: 'pct', wastageValue: 200,
+  labourPurchaseValue: 1000, labourSaleValue: 1000, wastagePurchaseValue: 200, wastageSaleValue: 200,
 };
 
 const CATEGORIES = ['gold', 'silver', 'stone', 'artificial'] as const;
@@ -28,10 +29,12 @@ const STAMPS: Record<string, readonly string[]> = {
   silver: ['925', '999'],
 };
 const CUSTOM = '__custom';
+const DEFAULT_STAMP: Record<string, string> = { gold: '22k', silver: '925' };
 
 function needsStamp(cat: string) { return cat === 'gold' || cat === 'silver'; }
 const rateLabel = (mode: string) => (mode === 'pct' ? '%' : mode === 'per_gram' ? '₹/g' : '₹/pc');
-const toPaise = (raw: string) => Math.max(0, Math.round(Number(raw) * 100) || 0);
+// x100 scaled integer: paise for money modes, basis points for pct
+const toScaled100 = (raw: string) => Math.max(0, Math.round(Number(raw) * 100) || 0);
 
 export function ItemsScreen() {
   const list = useAsync<Item[]>(() => invoke(CH.itemsList));
@@ -107,12 +110,12 @@ export function ItemsScreen() {
                          options={CATEGORIES}
                          onChange={(v) => setForm({
                            ...form, category: v as Item['category'],
-                           stamp: STAMPS[v]?.[0] === undefined ? '' : (STAMPS[v].includes(form.stamp) ? form.stamp : STAMPS[v][STAMPS[v].length > 2 ? 1 : 0]),
+                           stamp: STAMPS[v]?.includes(form.stamp) ? form.stamp : (DEFAULT_STAMP[v] ?? ''),
                          })} />
             <SelectField label="Unit" value={form.unit}
                          options={UNITS}
                          onChange={(v) => setForm({ ...form, unit: v as Item['unit'] })} />
-            <StampField category={form.category} value={form.stamp}
+            <StampField key={`${form.category}-${editingId ?? 'new'}`} category={form.category} value={form.stamp}
                         onChange={(stamp) => setForm({ ...form, stamp })} />
 
             <Field label="HSN" value={form.hsn}
@@ -129,20 +132,20 @@ export function ItemsScreen() {
                          onChange={(v) => setForm({ ...form, labourMode: v as Item['labourMode'] })} />
             <Field label={`Labour purchase (${rateLabel(form.labourMode)})`} numeric type="number" step="0.01" min="0"
                    value={form.labourPurchaseValue / 100}
-                   onChange={(e) => setForm({ ...form, labourPurchaseValue: toPaise(e.target.value) })} />
+                   onChange={(e) => setForm({ ...form, labourPurchaseValue: toScaled100(e.target.value) })} />
             <Field label={`Labour sale (${rateLabel(form.labourMode)})`} numeric type="number" step="0.01" min="0"
                    value={form.labourSaleValue / 100}
-                   onChange={(e) => setForm({ ...form, labourSaleValue: toPaise(e.target.value) })} />
+                   onChange={(e) => setForm({ ...form, labourSaleValue: toScaled100(e.target.value) })} />
             <div />
             <SelectField label="Wastage mode" value={form.wastageMode}
                          options={MODES}
                          onChange={(v) => setForm({ ...form, wastageMode: v as Item['wastageMode'] })} />
             <Field label={`Wastage purchase (${rateLabel(form.wastageMode)})`} numeric type="number" step="0.01" min="0"
                    value={form.wastagePurchaseValue / 100}
-                   onChange={(e) => setForm({ ...form, wastagePurchaseValue: toPaise(e.target.value) })} />
+                   onChange={(e) => setForm({ ...form, wastagePurchaseValue: toScaled100(e.target.value) })} />
             <Field label={`Wastage sale (${rateLabel(form.wastageMode)})`} numeric type="number" step="0.01" min="0"
                    value={form.wastageSaleValue / 100}
-                   onChange={(e) => setForm({ ...form, wastageSaleValue: toPaise(e.target.value) })} />
+                   onChange={(e) => setForm({ ...form, wastageSaleValue: toScaled100(e.target.value) })} />
             <div />
 
             <div style={{ gridColumn: 'span 6', display: 'flex', gap: 'var(--s2)', alignItems: 'center' }}>
@@ -211,29 +214,35 @@ export function ItemsScreen() {
 
 function fmtRate(mode: string, v: number) {
   if (!v) return '—';
-  return mode === 'pct' ? `${v / 100}%` : `₹${v / 100}${mode === 'per_gram' ? '/g' : '/pc'}`;
+  // pct values are stored as basis points
+  return mode === 'pct' ? `${v / 100}%` : `${fmtPaise(v)}${mode === 'per_gram' ? '/g' : '/pc'}`;
 }
 
 /** Stamp dropdown per category (gold/silver lists + custom entry); disabled for stone/artificial. */
 function StampField({ category, value, onChange }: {
   category: string; value: string; onChange: (v: string) => void;
 }) {
-  const list = STAMPS[category];
-  if (!list) {
+  const list = STAMPS[category] ?? [];
+  const [customMode, setCustomMode] = useState(value !== '' && !list.includes(value));
+  if (!STAMPS[category]) {
     return <Field label="Stamp" disabled placeholder="n/a for stone / artificial" value="" onChange={() => {}} />;
   }
-  const custom = value !== '' && !list.includes(value);
+  // explicit mode: a custom entry equal to a preset must stay in the text input
   return (
     <div className="field">
       <label className="field__label">Stamp *</label>
-      <select className="input" value={custom ? CUSTOM : value}
-              onChange={(e) => onChange(e.target.value === CUSTOM ? ' ' : e.target.value)}>
+      <select className="input" value={customMode ? CUSTOM : value}
+              onChange={(e) => {
+                const custom = e.target.value === CUSTOM;
+                setCustomMode(custom);
+                onChange(custom ? '' : e.target.value);
+              }}>
         {list.map((o) => <option key={o} value={o}>{o}</option>)}
         <option value={CUSTOM}>custom…</option>
       </select>
-      {(custom || value === ' ') && (
+      {customMode && (
         <input className="input" style={{ marginTop: 'var(--s1)' }} placeholder="e.g. 14k" maxLength={20}
-               value={value.trim()} onChange={(e) => onChange(e.target.value || ' ')} />
+               aria-label="Custom stamp" value={value} onChange={(e) => onChange(e.target.value)} />
       )}
     </div>
   );
