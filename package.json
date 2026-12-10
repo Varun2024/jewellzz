@@ -18,7 +18,7 @@
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",
     "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
-    "test": "tsx --test electron/**/*.test.ts"
+    "test": "tsx --test electron/**/*.test.ts shared/**/*.test.ts"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.7",

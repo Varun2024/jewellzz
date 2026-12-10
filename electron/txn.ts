@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { ugPerUnit, UG_PER_GRAM } from '../shared/weight';
 import type { SaleInput, PurchaseInput, SaleLineInput, PurchaseLineInput } from '../shared/ipc';
 
 // ponytail: money math kept as ints throughout. `Math.round` at each division; MVP doesn't hit BigInt-scale amounts.
@@ -17,23 +18,16 @@ type LineComp = {
   totalPaise: number;
 };
 
-export function mgPerUnit(unit: string): number {
-  if (unit === 'gms') return 1000;
-  if (unit === 'carat') return 200;
-  return 0; // pcs — no weight math
-}
-
 export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: boolean): LineComp {
   let metal: number;
   if (l.unit === 'pcs') {
     metal = Math.round(l.qty * l.ratePaise);
   } else {
-    const div = mgPerUnit(l.unit);
-    metal = Math.round((l.weightMg * l.ratePaise) / div);
+    metal = Math.round((l.weightUg * l.ratePaise) / ugPerUnit(l.unit));
   }
 
-  const making = 'makingMode' in l ? applyCharge(l.makingMode, l.makingValue, metal, l.weightMg, l.qty) : 0;
-  const wastage = 'wastageMode' in l ? applyCharge(l.wastageMode, l.wastageValue, metal, l.weightMg, l.qty) : 0;
+  const making = 'makingMode' in l ? applyCharge(l.makingMode, l.makingValue, metal, l.weightUg, l.qty) : 0;
+  const wastage = 'wastageMode' in l ? applyCharge(l.wastageMode, l.wastageValue, metal, l.weightUg, l.qty) : 0;
 
   const taxable = metal + making + wastage;
   const gst = Math.round((taxable * l.gstBp) / GST_BP_DIV);
@@ -54,9 +48,9 @@ export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: bo
   };
 }
 
-export function applyCharge(mode: string, value: number, metalPaise: number, weightMg: number, qty: number): number {
+export function applyCharge(mode: string, value: number, metalPaise: number, weightUg: number, qty: number): number {
   if (mode === 'pct') return Math.round((metalPaise * value) / GST_BP_DIV);
-  if (mode === 'per_gram') return Math.round((value * weightMg) / 1000);
+  if (mode === 'per_gram') return Math.round((value * weightUg) / UG_PER_GRAM);
   if (mode === 'per_pcs') return value * qty;
   return 0;
 }
@@ -127,13 +121,13 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
     for (let i = 0; i < sale.lines.length; i++) {
       const l = sale.lines[i]; const c = comps[i];
       insertLine.run(saleRow.id, l.itemId, l.description, l.category, l.unit, l.stamp, l.hsn,
-        l.qty, l.weightMg, l.ratePaise,
+        l.qty, l.weightUg, l.ratePaise,
         l.makingMode, l.makingValue, c.makingPaise,
         l.wastageMode, l.wastageValue, c.wastagePaise,
         c.taxablePaise, l.gstBp, c.cgstPaise, c.sgstPaise, c.igstPaise, c.totalPaise);
-      decStock.run(l.qty, l.weightMg, l.itemId);
-      if (l.weightMg > 0 && (l.category === 'gold' || l.category === 'silver' || l.category === 'stone')) {
-        insertMetal.run(ts, saleRow.id, sale.partyId, l.category, l.stamp ?? '', l.weightMg, `sale ${billNo}`);
+      decStock.run(l.qty, l.weightUg, l.itemId);
+      if (l.weightUg > 0 && (l.category === 'gold' || l.category === 'silver' || l.category === 'stone')) {
+        insertMetal.run(ts, saleRow.id, sale.partyId, l.category, l.stamp ?? '', l.weightUg, `sale ${billNo}`);
       }
     }
 
@@ -221,11 +215,11 @@ export function postPurchase(db: Database.Database, p: PurchaseInput): { id: num
     for (let i = 0; i < p.lines.length; i++) {
       const l = p.lines[i]; const c = comps[i];
       insertLine.run(row.id, l.itemId, l.description, l.category, l.unit, l.stamp, l.hsn,
-        l.qty, l.weightMg, l.ratePaise, c.taxablePaise, l.gstBp,
+        l.qty, l.weightUg, l.ratePaise, c.taxablePaise, l.gstBp,
         c.cgstPaise, c.sgstPaise, c.igstPaise, c.totalPaise);
-      incStock.run(l.qty, l.weightMg, l.itemId);
-      if (l.weightMg > 0 && (l.category === 'gold' || l.category === 'silver' || l.category === 'stone')) {
-        insertMetal.run(ts, row.id, p.partyId, l.category, l.stamp ?? '', l.weightMg, `purchase ${p.refNo}`);
+      incStock.run(l.qty, l.weightUg, l.itemId);
+      if (l.weightUg > 0 && (l.category === 'gold' || l.category === 'silver' || l.category === 'stone')) {
+        insertMetal.run(ts, row.id, p.partyId, l.category, l.stamp ?? '', l.weightUg, `purchase ${p.refNo}`);
       }
     }
 

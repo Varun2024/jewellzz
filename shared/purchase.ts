@@ -9,7 +9,7 @@ export const PurchaseLineInput = z.object({
   stamp: z.string().nullable(),
   hsn: z.string().default(''),
   qty: z.number().int().default(0),
-  weightMg: z.number().int().min(0).default(0),
+  weightUg: z.number().int().min(0).default(0),
   ratePaise: z.number().int().min(0).default(0),
   gstBp: z.number().int().min(0).max(10000).default(300),
 });

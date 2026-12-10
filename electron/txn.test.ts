@@ -7,32 +7,28 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeLine, applyCharge, mgPerUnit } from './txn';
+import { computeLine, applyCharge } from './txn';
 import type { SaleLineInput } from '../shared/sale';
 
 function line(over: Partial<SaleLineInput>): SaleLineInput {
   return {
     itemId: 1, description: 'x', category: 'gold', unit: 'gms', stamp: '22k', hsn: '7113',
-    qty: 0, weightMg: 0, ratePaise: 0,
+    qty: 0, weightUg: 0, ratePaise: 0,
     makingMode: 'pct', makingValue: 0, wastageMode: 'pct', wastageValue: 0, gstBp: 300,
     ...over,
   } as SaleLineInput;
 }
 
-test('mgPerUnit maps each unit', () => {
-  assert.equal(mgPerUnit('gms'), 1000);
-  assert.equal(mgPerUnit('carat'), 200);
-  assert.equal(mgPerUnit('pcs'), 0);
-});
-
 test('applyCharge: pct is basis-points of metal value', () => {
   // 10% of ₹60,000 = ₹6,000
-  assert.equal(applyCharge('pct', 1000, 6_000_000, 10_000, 1), 600_000);
+  assert.equal(applyCharge('pct', 1000, 6_000_000, 10_000_000, 1), 600_000);
 });
 
-test('applyCharge: per_gram scales by weight in mg', () => {
+test('applyCharge: per_gram scales by weight in µg', () => {
   // ₹500/g over 10g = ₹5,000
-  assert.equal(applyCharge('per_gram', 50_000, 0, 10_000, 1), 500_000);
+  assert.equal(applyCharge('per_gram', 50_000, 0, 10_000_000, 1), 500_000);
+  // sub-milligram precision: 0.000123 g (123 µg) @ ₹500/g = 6.15 paise → 6
+  assert.equal(applyCharge('per_gram', 50_000, 0, 123, 1), 6);
 });
 
 test('applyCharge: per_pcs scales by qty', () => {
@@ -48,7 +44,7 @@ test('computeLine: gold by gram, intra-state, pct making + wastage', () => {
   // 10g @ ₹6,000/g = ₹60,000 metal; 10% making = ₹6,000; 2% wastage = ₹1,200
   // taxable ₹67,200; GST 3% = ₹2,016 → CGST ₹1,008 + SGST ₹1,008
   const c = computeLine(
-    line({ weightMg: 10_000, ratePaise: 600_000, makingValue: 1000, wastageValue: 200, gstBp: 300 }),
+    line({ weightUg: 10_000_000, ratePaise: 600_000, makingValue: 1000, wastageValue: 200, gstBp: 300 }),
     false,
   );
   assert.equal(c.metalPaise, 6_000_000);
@@ -63,7 +59,7 @@ test('computeLine: gold by gram, intra-state, pct making + wastage', () => {
 
 test('computeLine: same line inter-state routes to IGST only', () => {
   const c = computeLine(
-    line({ weightMg: 10_000, ratePaise: 600_000, makingValue: 1000, wastageValue: 200, gstBp: 300 }),
+    line({ weightUg: 10_000_000, ratePaise: 600_000, makingValue: 1000, wastageValue: 200, gstBp: 300 }),
     true,
   );
   assert.equal(c.cgstPaise, 0);
@@ -72,9 +68,9 @@ test('computeLine: same line inter-state routes to IGST only', () => {
   assert.equal(c.totalPaise, 6_921_600); // total identical regardless of split
 });
 
-test('computeLine: carat uses 200 mg/unit divisor', () => {
-  // 10 carat = 2000 mg @ ₹500/carat = ₹5,000
-  const c = computeLine(line({ unit: 'carat', weightMg: 2_000, ratePaise: 50_000, gstBp: 0 }), false);
+test('computeLine: carat uses 200,000 µg/unit divisor', () => {
+  // 10 carat = 2,000,000 µg @ ₹500/carat = ₹5,000
+  const c = computeLine(line({ unit: 'carat', weightUg: 2_000_000, ratePaise: 50_000, gstBp: 0 }), false);
   assert.equal(c.metalPaise, 500_000);
   assert.equal(c.taxablePaise, 500_000);
   assert.equal(c.totalPaise, 500_000);
@@ -100,7 +96,7 @@ test('computeLine: odd GST splits without losing a paisa', () => {
 
 test('invariant: CGST+SGST == IGST == full GST, and total reconciles, across many weights', () => {
   for (let g = 1; g <= 500; g++) {
-    const l = line({ weightMg: g * 1000, ratePaise: 587_333, makingValue: 1234, wastageValue: 311, gstBp: 300 });
+    const l = line({ weightUg: g * 1_000_000, ratePaise: 587_333, makingValue: 1234, wastageValue: 311, gstBp: 300 });
     const intra = computeLine(l, false);
     const inter = computeLine(l, true);
     const fullGst = intra.cgstPaise + intra.sgstPaise;

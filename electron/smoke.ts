@@ -153,7 +153,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
         itemId: items.gold,
         description: 'Gold bar 22k',
         category: 'gold', unit: 'gms', stamp: '22k', hsn: '7113',
-        qty: 1, weightMg: 50000, ratePaise: 550000, gstBp: 300,
+        qty: 1, weightUg: 50_000_000, ratePaise: 550000, gstBp: 300,
       }],
     });
     purchaseId = res.id;
@@ -192,7 +192,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
           itemId: items.gold,
           description: 'Gold chain 22k',
           category: 'gold', unit: 'gms', stamp: '22k', hsn: '7113',
-          qty: 1, weightMg: 10000, ratePaise: 600000,   // 10g @ ₹6000 = 60,000
+          qty: 1, weightUg: 10_000_000, ratePaise: 600000,   // 10g @ ₹6000 = 60,000
           makingMode: 'pct', makingValue: 1200,          // 12% = 7200
           wastageMode: 'pct', wastageValue: 200,         // 2% = 1200
           gstBp: 300,
@@ -201,7 +201,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
           itemId: items.silver,
           description: 'Silver ring 925',
           category: 'silver', unit: 'gms', stamp: '925', hsn: '7113',
-          qty: 1, weightMg: 20000, ratePaise: 8000,      // 20g @ ₹80 = 1600
+          qty: 1, weightUg: 20_000_000, ratePaise: 8000,      // 20g @ ₹80 = 1600
           makingMode: 'per_gram', makingValue: 5000,     // ₹50/g * 20g = 1000
           wastageMode: 'per_gram', wastageValue: 500,    // ₹5/g * 20g = 100
           gstBp: 300,
@@ -210,7 +210,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
           itemId: items.stone,
           description: 'Solitaire 0.5ct',
           category: 'stone', unit: 'carat', stamp: null, hsn: '7102',
-          qty: 1, weightMg: 100, ratePaise: 500000,      // 0.5ct * ₹5000/ct = 2500
+          qty: 1, weightUg: 100_000, ratePaise: 500000,      // 0.5ct * ₹5000/ct = 2500
           makingMode: 'per_pcs', makingValue: 50000,     // ₹500 * 1 = 500
           wastageMode: 'per_pcs', wastageValue: 0,
           gstBp: 300,
@@ -301,7 +301,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
         itemId: items.silver,
         description: 'Silver bracelet',
         category: 'silver', unit: 'gms', stamp: '925', hsn: '7113',
-        qty: 1, weightMg: 10000, ratePaise: 8000,
+        qty: 1, weightUg: 10_000_000, ratePaise: 8000,
         makingMode: 'per_gram', makingValue: 5000,
         wastageMode: 'per_gram', wastageValue: 500,
         gstBp: 300,

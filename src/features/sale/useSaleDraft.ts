@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Item, SaleLineInput, SalePaymentInput } from '@shared/ipc';
-import { caratToMg, gramsToMg, rupeesToPaise } from '@/lib/format';
+import { gramsToMg, rupeesToPaise } from '@/lib/format';
+import { gramsToUg, caratToUg, ugPerUnit, UG_PER_GRAM } from '@shared/weight';
 
 type ChargeModeT = 'pct' | 'per_gram' | 'per_pcs';
 
@@ -59,7 +60,7 @@ export function makeDraftLine(it: Item, rates?: RateMap): DraftLine {
 
 // Convert one draft line → canonical SaleLineInput (paise / mg / bp).
 export function toLineInput(l: DraftLine): SaleLineInput {
-  const weightMg = l.unit === 'carat' ? caratToMg(l.weight) : l.unit === 'gms' ? gramsToMg(l.weight) : 0;
+  const weightUg = l.unit === 'carat' ? caratToUg(l.weight) : l.unit === 'gms' ? gramsToUg(l.weight) : 0;
   const ratePaise = rupeesToPaise(l.ratePerUnit);
   const makingValue = l.makingMode === 'pct' ? Math.round(l.makingValue * 100) : rupeesToPaise(l.makingValue);
   const wastageValue = l.wastageMode === 'pct' ? Math.round(l.wastageValue * 100) : rupeesToPaise(l.wastageValue);
@@ -71,7 +72,7 @@ export function toLineInput(l: DraftLine): SaleLineInput {
     stamp: l.stamp,
     hsn: l.hsn,
     qty: Math.round(l.qty),
-    weightMg,
+    weightUg,
     ratePaise,
     makingMode: l.makingMode,
     makingValue,
@@ -85,9 +86,9 @@ export function toLineInput(l: DraftLine): SaleLineInput {
 export function computeLineTotals(l: DraftLine, interstate: boolean) {
   const li = toLineInput(l);
   const metal = li.unit === 'pcs' ? li.qty * li.ratePaise :
-    Math.round((li.weightMg * li.ratePaise) / (li.unit === 'gms' ? 1000 : 200));
-  const making = charge(li.makingMode, li.makingValue, metal, li.weightMg, li.qty);
-  const wastage = charge(li.wastageMode, li.wastageValue, metal, li.weightMg, li.qty);
+    Math.round((li.weightUg * li.ratePaise) / ugPerUnit(li.unit));
+  const making = charge(li.makingMode, li.makingValue, metal, li.weightUg, li.qty);
+  const wastage = charge(li.wastageMode, li.wastageValue, metal, li.weightUg, li.qty);
   const taxable = metal + making + wastage;
   const gst = Math.round((taxable * li.gstBp) / 10000);
   const cgst = interstate ? 0 : Math.round(gst / 2);
@@ -96,9 +97,9 @@ export function computeLineTotals(l: DraftLine, interstate: boolean) {
   return { metal, making, wastage, taxable, cgst, sgst, igst, total: taxable + cgst + sgst + igst };
 }
 
-function charge(mode: string, value: number, metal: number, weightMg: number, qty: number): number {
+function charge(mode: string, value: number, metal: number, weightUg: number, qty: number): number {
   if (mode === 'pct') return Math.round((metal * value) / 10000);
-  if (mode === 'per_gram') return Math.round((value * weightMg) / 1000);
+  if (mode === 'per_gram') return Math.round((value * weightUg) / UG_PER_GRAM);
   if (mode === 'per_pcs') return value * qty;
   return 0;
 }

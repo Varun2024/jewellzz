@@ -9,7 +9,7 @@ export const SaleLineInput = z.object({
   stamp: z.string().nullable(),
   hsn: z.string().default(''),
   qty: z.number().int().default(0),
-  weightMg: z.number().int().min(0).default(0),   // canonical mg
+  weightUg: z.number().int().min(0).default(0),   // canonical µg
   ratePaise: z.number().int().min(0).default(0),  // per gram / per carat / per pcs
   makingMode: ChargeMode,
   makingValue: z.number().int().min(0).default(0),
