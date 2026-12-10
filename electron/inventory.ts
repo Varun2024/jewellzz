@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { fineWeightUg } from '../shared/purity';
-import type { PurchaseBillInput, ConvertInput, Piece } from '../shared/inventory';
+import type { PurchaseBillInput, ConvertInput, MoveStatusInput, Piece } from '../shared/inventory';
 import { camelize } from './mappers';
 import { tagCode } from './tagcode';
 
@@ -190,4 +190,38 @@ export function reverseConvert(db: Database.Database, pieceId: number, actor = '
 export function pieceByTag(db: Database.Database, tagCode: string): Piece | null {
   const row = db.prepare('SELECT * FROM pieces WHERE tag_code = ?').get(tagCode);
   return row ? camelize<Piece>(row) : null;
+}
+
+// Status move: allowed matrix is explicit; everything else throws.
+//   in_stock -> repair   (ledger 'repair', -gross/-qty: leaves sellable stock)
+//   repair   -> in_stock (ledger 'repair', +gross/+qty: returns; round-trip nets 0)
+//   in_stock -> damaged  (ledger 'damage', -gross/-qty; terminal)
+// Rejected: any move to/from 'sold' (sale flow owns it), any move to 'missing' (physical audit owns it,
+// ref_type audit_missing), damaged/missing/sold -> anything, no-op moves, and any move on an inactive piece.
+const ALLOWED_MOVES: Record<string, { ref: 'repair' | 'damage'; sign: 1 | -1 }> = {
+  'in_stock>repair': { ref: 'repair', sign: -1 },
+  'repair>in_stock': { ref: 'repair', sign: 1 },
+  'in_stock>damaged': { ref: 'damage', sign: -1 },
+};
+
+export function moveStatus(db: Database.Database, input: MoveStatusInput, actor = 'system'): Piece {
+  return db.transaction(() => {
+    const p = db.prepare('SELECT * FROM pieces WHERE id = ?').get(input.pieceId) as
+      | { id: number; item_id: number; tag_code: string; status: string; active: number; gross_wt_ug: number; qty: number }
+      | undefined;
+    if (!p) throw new Error(`piece ${input.pieceId} not found`);
+    if (p.active !== 1) throw new Error(`piece ${p.tag_code} is inactive and cannot change status`);
+    const rule = ALLOWED_MOVES[`${p.status}>${input.toStatus}`];
+    if (!rule) throw new Error(`status move ${p.status} -> ${input.toStatus} not allowed for piece ${p.tag_code}`);
+
+    db.prepare('UPDATE pieces SET status = ?, status_ref_type = ?, status_ref_id = ?, updated_at = unixepoch() WHERE id = ?')
+      .run(input.toStatus, input.refType ?? null, input.refId ?? null, p.id);
+    db.prepare(
+      `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+    ).run(actor, p.item_id, p.id, rule.ref, p.id, rule.sign * p.gross_wt_ug, rule.sign * p.qty, `${p.tag_code} ${p.status} -> ${input.toStatus}`);
+    db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'piece', ?, 'move_status', ?, ?)`)
+      .run(actor, p.id, JSON.stringify({ status: p.status }), JSON.stringify({ status: input.toStatus, refType: input.refType ?? null, refId: input.refId ?? null }));
+    return camelize<Piece>(db.prepare('SELECT * FROM pieces WHERE id = ?').get(p.id));
+  })();
 }
