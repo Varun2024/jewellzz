@@ -125,3 +125,62 @@ export function convertLot(db: Database.Database, input: ConvertInput, actor = '
     return { pieceIds };
   })();
 }
+
+// Reverse conversion: melt a tagged piece back into bulk. One txn; append-only ledger.
+// Double-spend guard: only a piece that is status='in_stock' AND active=1 can be reversed. A reversed piece
+// keeps status 'in_stock' but is active=0, so the active check is what blocks a second reversal.
+// Weight conservation: +gross on the lot row, -gross on the piece row => Σ delta_wt_ug = 0 for the reversal.
+// Orphan piece (source_lot_id NULL): a new lot is created holding gross; fine is computed from the piece's
+// net_wt_ug (metal content, gross minus stones/less), the same net convertLot fed to fineWeightUg.
+export function reverseConvert(db: Database.Database, pieceId: number, actor = 'system'): { lotId: number } {
+  return db.transaction(() => {
+    const p = db.prepare('SELECT * FROM pieces WHERE id = ?').get(pieceId) as
+      | {
+          id: number; item_id: number; source_lot_id: number | null; stamp: string | null; gross_wt_ug: number;
+          net_wt_ug: number; qty: number; status: string; active: number; tag_code: string;
+          purchase_date: number; purchase_bhav_paise: number;
+        }
+      | undefined;
+    if (!p) throw new Error(`piece ${pieceId} not found`);
+    if (p.status !== 'in_stock' || p.active !== 1) {
+      throw new Error(`piece ${p.tag_code} cannot be reversed (status ${p.status}, active ${p.active})`);
+    }
+
+    let lotId: number;
+    let before: number | null = null;
+    if (p.source_lot_id !== null) {
+      const lot = db.prepare('SELECT id, remaining_wt_ug FROM stock_lots WHERE id = ?').get(p.source_lot_id) as
+        | { id: number; remaining_wt_ug: number }
+        | undefined;
+      if (!lot) throw new Error(`source lot ${p.source_lot_id} not found`);
+      lotId = lot.id;
+      before = lot.remaining_wt_ug;
+      db.prepare(`UPDATE stock_lots SET remaining_wt_ug = remaining_wt_ug + ?, status = 'available' WHERE id = ?`)
+        .run(p.gross_wt_ug, lotId);
+    } else {
+      const item = db.prepare('SELECT category FROM items WHERE id = ?').get(p.item_id) as { category: string } | undefined;
+      if (!item) throw new Error(`item ${p.item_id} not found`);
+      const isMetal = item.category === 'gold' || item.category === 'silver';
+      const fine = isMetal ? fineWeightUg(p.net_wt_ug, item.category, p.stamp!) : 0;
+      lotId = Number(
+        db.prepare(
+          `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, panni_wt_ug, fine_wt_ug,
+                                   purchase_date, purchase_bhav_paise, status)
+           VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'available')`,
+        ).run(p.item_id, p.stamp, p.gross_wt_ug, p.gross_wt_ug, fine, p.purchase_date, p.purchase_bhav_paise).lastInsertRowid,
+      );
+    }
+
+    db.prepare('UPDATE pieces SET active = 0, updated_at = unixepoch() WHERE id = ?').run(pieceId);
+
+    const insLedger = db.prepare(
+      `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+       VALUES (?, ?, ?, ?, 'convert_reverse', ?, ?, ?, ?)`,
+    );
+    insLedger.run(actor, p.item_id, lotId, null, pieceId, p.gross_wt_ug, 0, `melted ${p.tag_code}`);
+    insLedger.run(actor, p.item_id, null, pieceId, pieceId, -p.gross_wt_ug, -p.qty, `melted ${p.tag_code}`);
+    db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'piece', ?, 'convert_reverse', ?, ?)`)
+      .run(actor, pieceId, JSON.stringify({ active: 1, lotRemaining: before }), JSON.stringify({ active: 0, lotId }));
+    return { lotId };
+  })();
+}

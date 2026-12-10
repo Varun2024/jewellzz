@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase } from './txn';
-import { postPurchaseBill, convertLot } from './inventory';
+import { postPurchaseBill, convertLot, reverseConvert } from './inventory';
 import { tagCode } from './tagcode';
 import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
 import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';
@@ -883,6 +883,57 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       if (after.remaining_wt_ug !== 0 || after.status !== 'exhausted') throw new Error('exact carve should exhaust lot');
       return 'over-carve rejected, no partial write; exact carve exhausts lot';
     } finally {
+      db.prepare('DELETE FROM audit_log WHERE entity = ? AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)').run('stock_lot', itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('inventory: reverse convert restores lot; rejects sold + double reverse', () => {
+    const itemId = mk(`SM-RV-${run}`, `Smoke Rev ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 5000000, 5000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      const d = (gross: number) => ({
+        itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const lotOf = () => db.prepare('SELECT remaining_wt_ug, status FROM stock_lots WHERE id = ?').get(lotId) as any;
+      const ledCount = () => (db.prepare('SELECT COUNT(*) c FROM stock_ledger WHERE item_id = ?').get(itemId) as any).c;
+      const { pieceIds } = convertLot(db, { lotId, pieces: [d(3_000_000), d(2_000_000)] });
+      if (lotOf().status !== 'exhausted') throw new Error('lot should be exhausted');
+      const [a, b] = pieceIds;
+      const r = reverseConvert(db, a);
+      const lot = lotOf();
+      if (r.lotId !== lotId || lot.remaining_wt_ug !== 3_000_000 || lot.status !== 'available') throw new Error(`restore ${JSON.stringify(lot)}`);
+      const pa = db.prepare('SELECT active FROM pieces WHERE id = ?').get(a) as any;
+      if (pa.active !== 0) throw new Error('piece not deactivated');
+      const led = db.prepare(`SELECT delta_wt_ug FROM stock_ledger WHERE ref_type = 'convert_reverse' AND ref_id = ?`).all(a) as any[];
+      if (led.length !== 2 || led.reduce((s, x) => s + x.delta_wt_ug, 0) !== 0) throw new Error('reverse ledger not netting to 0');
+      const n0 = ledCount();
+      let t1 = false;
+      try { reverseConvert(db, a); } catch { t1 = true; }
+      if (!t1 || lotOf().remaining_wt_ug !== 3_000_000 || ledCount() !== n0) throw new Error('double reverse not rejected cleanly');
+      db.prepare(`UPDATE pieces SET status = 'sold' WHERE id = ?`).run(b);
+      let t2 = false;
+      try { reverseConvert(db, b); } catch { t2 = true; }
+      if (!t2 || lotOf().remaining_wt_ug !== 3_000_000 || ledCount() !== n0) throw new Error('sold reverse not rejected cleanly');
+      const orphan = Number(db.prepare(
+        `INSERT INTO pieces (item_id, source_lot_id, tag_code, kind, qty, stamp, gross_wt_ug, less_wt_ug, net_wt_ug, panni_wt_ug, fine_wt_ug,
+           labour_mode, wastage_mode, purchase_date, status, active)
+         VALUES (?, NULL, ?, 'single', 1, '22k', 1000000, 0, 1000000, 0, 0, 'pct', 'pct', ?, 'in_stock', 1)`,
+      ).run(itemId, `SM-RV-ORPH-${run}`, now).lastInsertRowid);
+      const o = reverseConvert(db, orphan);
+      const nl = db.prepare('SELECT * FROM stock_lots WHERE id = ?').get(o.lotId) as any;
+      if (o.lotId === lotId || nl.remaining_wt_ug !== 1_000_000 || nl.fine_wt_ug !== Math.round((1_000_000 * 9166) / 10000)) throw new Error('orphan new lot wrong');
+      return 'restored lot, piece inactive, ledger nets 0, double-reverse + sold rejected, orphan -> new lot';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
       db.prepare('DELETE FROM audit_log WHERE entity = ? AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)').run('stock_lot', itemId);
       db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
