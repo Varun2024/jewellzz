@@ -709,6 +709,42 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     return `${rows.length} sales ok`;
   });
 
+  // ── inventory schema (migration 0011)
+  await step('inventory schema: bill -> lot -> piece persist; CHECKs reject bad rows', () => {
+    const bad = (label: string, sql: string, args: any[]) => {
+      try { db.prepare(sql).run(...args); } catch (e: any) { if (/CHECK/.test(e.message)) return; throw e; }
+      throw new Error(`${label} should have been rejected`);
+    };
+    const now = Math.floor(Date.now() / 1000);
+    const itemId = (db.prepare(
+      `INSERT INTO items (sku, name, category, unit, stamp, labour_mode, wastage_mode,
+                          labour_purchase_value, labour_sale_value, wastage_purchase_value, wastage_sale_value)
+       VALUES (?, ?, 'gold', 'gms', '22k', 'pct', 'pct', 100, 200, 10, 20) RETURNING id`,
+    ).get(`SM-INV-${run}`, `Smoke Inv ${run}`) as any).id;
+    const insLot = `INSERT INTO stock_lots (item_id, purchase_bill_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, ?, '22k', ?, ?, ?)`;
+    const insPiece = `INSERT INTO pieces (item_id, tag_code, kind, qty, stamp, gross_wt_ug, less_wt_ug, net_wt_ug,
+                        labour_mode, wastage_mode, purchase_date) VALUES (?, ?, ?, ?, '22k', ?, ?, ?, 'pct', 'pct', ?)`;
+    try {
+      const billId = (db.prepare(
+        `INSERT INTO purchase_bills (party_id, bill_no, doc_type, bill_date) VALUES (?, ?, 'gst', ?) RETURNING id`,
+      ).get(supplierId, `B-${run}`, now) as any).id;
+      const lotId = (db.prepare(insLot + ' RETURNING id').get(itemId, billId, 10_000_000, 10_000_000, now) as any).id;
+      db.prepare(insPiece).run(itemId, `T1-${run}`, 'single', 1, 5_000_000, 100_000, 4_900_000, now);
+      const n = (db.prepare('SELECT COUNT(*) c FROM pieces WHERE item_id = ? AND active = 1 AND status = ?').get(itemId, 'in_stock') as any).c;
+      if (n !== 1) throw new Error(`expected 1 active in_stock piece, got ${n}`);
+      if (!lotId) throw new Error('lot not persisted');
+      bad('negative remaining', insLot, [itemId, billId, 1000, -1, now]);
+      bad('net != gross-less', insPiece, [itemId, `T2-${run}`, 'single', 1, 5_000_000, 100_000, 4_000_000, now]);
+      bad('pair with qty 1', insPiece, [itemId, `T3-${run}`, 'pair', 1, 5_000_000, 100_000, 4_900_000, now]);
+      return 'persist ok, 3 CHECKs reject';
+    } finally {
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM purchase_bills WHERE bill_no = ?').run(`B-${run}`);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
   // ── cleanup smoke rows so re-runs stay clean
   await step('cleanup: remove smoke test rows', () => {
     const parties = [customerId, interCustomerId, supplierId].filter(Boolean);
