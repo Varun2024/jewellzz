@@ -1,0 +1,73 @@
+import { z } from 'zod';
+import { ChargeMode, DocType, PieceKind, PieceStatus } from './enums';
+
+const Ug = z.number().int();
+
+// One lot per bill line. fine_wt_ug is derived server-side from stamp purity.
+export const StockLotInput = z.object({
+  itemId: z.number().int(),
+  stamp: z.string().max(20).nullable(),
+  receivedWtUg: Ug.min(1),
+  panniWtUg: Ug.min(0).default(0),
+  purchaseDate: z.number().int(),
+  purchaseBhavPaise: z.number().int().min(0).default(0),
+});
+export type StockLotInput = z.infer<typeof StockLotInput>;
+
+export const PurchaseBillInput = z.object({
+  partyId: z.number().int(),
+  billNo: z.string().min(1).max(40),
+  docType: DocType,
+  billDate: z.number().int(),
+  lines: z.array(StockLotInput).min(1),
+});
+export type PurchaseBillInput = z.infer<typeof PurchaseBillInput>;
+
+// Σ gross ≤ lot.remaining is a handler check (needs DB), not enforced here.
+export const PieceDraft = z
+  .object({
+    itemId: z.number().int(),
+    kind: PieceKind,
+    qty: z.number().int(),
+    stamp: z.string().max(20).nullable(),
+    grossWtUg: Ug.min(1),
+    lessWtUg: Ug.min(0),
+    netWtUg: Ug,
+    panniWtUg: Ug.min(0).default(0),
+    labourMode: ChargeMode,
+    labourPurchaseValue: z.number().int().min(0),
+    labourSaleValue: z.number().int().min(0),
+    wastageMode: ChargeMode,
+    wastagePurchaseValue: z.number().int().min(0),
+    wastageSaleValue: z.number().int().min(0),
+  })
+  .refine((v) => v.netWtUg === v.grossWtUg - v.lessWtUg, {
+    message: 'net must equal gross - less',
+    path: ['netWtUg'],
+  })
+  .refine((v) => v.lessWtUg <= v.grossWtUg, {
+    message: 'less cannot exceed gross',
+    path: ['lessWtUg'],
+  })
+  .refine((v) => (v.kind === 'single' && v.qty === 1) || (v.kind === 'pair' && v.qty === 2), {
+    message: 'single needs qty 1, pair needs qty 2',
+    path: ['qty'],
+  });
+export type PieceDraft = z.infer<typeof PieceDraft>;
+
+export const ConvertInput = z.object({
+  lotId: z.number().int(),
+  pieces: z.array(PieceDraft).min(1),
+});
+export type ConvertInput = z.infer<typeof ConvertInput>;
+
+export const MoveStatusInput = z.object({
+  pieceId: z.number().int(),
+  toStatus: PieceStatus,
+  refType: z.string().max(40).optional(),
+  refId: z.number().int().optional(),
+});
+export type MoveStatusInput = z.infer<typeof MoveStatusInput>;
+
+export const AuditInput = z.object({ seenTagCodes: z.array(z.string().min(1)) });
+export type AuditInput = z.infer<typeof AuditInput>;

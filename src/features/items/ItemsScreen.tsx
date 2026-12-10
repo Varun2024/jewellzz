@@ -17,6 +17,7 @@ const EMPTY: Form = {
   hsn: '7113', gstBp: 300,
   labourMode: 'pct', labourValue: 1000,
   wastageMode: 'pct', wastageValue: 200,
+  labourPurchaseValue: 0, labourSaleValue: 0, wastagePurchaseValue: 0, wastageSaleValue: 0,
   stockQty: 0, stockWtUg: 0,
 };
 
@@ -64,6 +65,8 @@ export function ItemsScreen() {
       stamp: it.stamp ?? '', hsn: it.hsn, gstBp: it.gstBp,
       labourMode: it.labourMode, labourValue: it.labourValue,
       wastageMode: it.wastageMode, wastageValue: it.wastageValue,
+      labourPurchaseValue: it.labourPurchaseValue, labourSaleValue: it.labourSaleValue,
+      wastagePurchaseValue: it.wastagePurchaseValue, wastageSaleValue: it.wastageSaleValue,
       stockQty: it.stockQty, stockWtUg: it.stockWtUg,
     });
     save.clearError();

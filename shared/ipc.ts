@@ -12,6 +12,7 @@ export * from './pipelines';
 export * from './refining';
 export * from './rates';
 export * from './ledger';
+export * from './inventory';
 
 // ────────────────────────────────────────────────────────────
 // Channel names — single source of truth for both processes
@@ -107,4 +108,14 @@ export const CH = {
   usersCreate: 'users.create',
   usersSetPin: 'users.setPin',
   usersDeactivate: 'users.deactivate',
+  // inventory redesign
+  billsCreate: 'bills.create',
+  lotsList: 'lots.list',
+  convertLot: 'lots.convert',
+  reverseConvert: 'lots.reverseConvert',
+  piecesList: 'pieces.list',
+  pieceByTag: 'pieces.byTag',
+  moveStatus: 'pieces.moveStatus',
+  auditRun: 'audit.run',
+  stockBalance: 'stock.balance',
 } as const;
