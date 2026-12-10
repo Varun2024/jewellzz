@@ -73,6 +73,7 @@ export function ConvertModal({ lot, onClose, onDone }: ConvertModalProps) {
   const upd = (k: number, patch: Partial<Draft>) =>
     setDrafts((ds) => ds.map((d) => (d.key === k ? { ...d, ...patch } : d)));
 
+  const isMetal = item?.category === 'gold' || item?.category === 'silver';
   const carvedUg = drafts.reduce((s, d) => s + ug(d.grossG), 0);
   const remainingAfter = lot.remainingWtUg - carvedUg;
   const over = remainingAfter < 0;
@@ -83,6 +84,7 @@ export function ConvertModal({ lot, onClose, onDone }: ConvertModalProps) {
     if (over) return setErr('carved weight exceeds the lot remaining');
     for (const [i, d] of drafts.entries()) {
       const n = `Piece ${i + 1}`;
+      if (isMetal && !d.stamp.trim()) return setErr(`${n}: stamp required for ${lot.itemName}`);
       if (ug(d.grossG) < 1) return setErr(`${n}: gross weight required`);
       if (ug(d.lessG) > ug(d.grossG)) return setErr(`${n}: less cannot exceed gross`);
     }
@@ -109,7 +111,13 @@ export function ConvertModal({ lot, onClose, onDone }: ConvertModalProps) {
     onDone();
   }
 
-  if (bootErr) return <InlineAlert message={bootErr} onDismiss={onClose} />;
+  if (bootErr) {
+    return (
+      <Sheet title="Convert" action={<Button variant="link" onClick={onClose}>Cancel</Button>}>
+        <InlineAlert message={bootErr} />
+      </Sheet>
+    );
+  }
   if (!item) return <Progress />;
 
   return (
@@ -121,7 +129,7 @@ export function ConvertModal({ lot, onClose, onDone }: ConvertModalProps) {
       <div style={{ display: 'flex', gap: 'var(--s6)', padding: 'var(--s3) var(--s4)', alignItems: 'baseline' }}>
         <div><span className="section-label">Lot remaining</span> <Weight ug={lot.remainingWtUg} fractionDigits={5} /></div>
         <div><span className="section-label">Carving</span> <Weight ug={carvedUg} fractionDigits={5} /></div>
-        <div style={{ color: over ? 'var(--danger, #A02C2C)' : undefined }}>
+        <div style={{ color: over ? 'var(--neg)' : undefined }}>
           <span className="section-label">Remaining after carve</span>{' '}
           <strong><Weight ug={remainingAfter} fractionDigits={5} /></strong>
         </div>
