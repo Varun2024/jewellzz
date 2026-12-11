@@ -195,7 +195,7 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
           <thead><tr>
             <th style={{ ...th, textAlign: 'left' }}>Design</th><th style={th}>Stamp</th><th style={th}>Gross g</th>
             <th style={th}>Less g</th><th style={th}>Net → fine</th><th style={th}>Labour + wastage ₹</th>
-            <th style={th}>Bhav ₹/g (24K)</th><th />
+            <th style={th}>Bhav ₹/g (fine)</th><th />
           </tr></thead>
           <tbody>
             {lines.map((l) => (

@@ -80,7 +80,7 @@ export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemov
   function pick(id: string) {
     if (id === 'new') { setCreating(true); return; }
     const it = items.find((i) => i.id === Number(id)) ?? null;
-    onChange({ item: it, stamp: it && isMetal(it.category) ? it.stamp ?? '' : '' });
+    onChange({ item: it, stamp: it && isMetal(it.category) ? it.stamp ?? '' : '', bhav: null });
   }
 
   return (
@@ -88,7 +88,7 @@ export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemov
       <td>
         {creating ? (
           <NewDesign onCancel={() => setCreating(false)}
-            onCreated={(it) => { setCreating(false); onItemCreated(it); onChange({ item: it, stamp: it.stamp ?? '' }); }} />
+            onCreated={(it) => { setCreating(false); onItemCreated(it); onChange({ item: it, stamp: it.stamp ?? '', bhav: null }); }} />
         ) : (
           <select className="input" aria-label="Design" value={line.item?.id ?? ''} onChange={(e) => pick(e.target.value)}>
             <option value="">Pick design…</option>
@@ -116,8 +116,11 @@ export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemov
         {metal ? (
           <input className="input" aria-label="Bhav rupees per gram" inputMode="decimal" value={line.bhav ?? autoBhav}
             onChange={(e) => onChange({ bhav: e.target.value })}
-            style={{ ...num, background: 'var(--accent-soft, var(--surface))', borderStyle: 'dashed', borderColor: 'var(--accent)' }} />
+            style={{ ...num, background: 'var(--surface)', borderStyle: 'dashed', borderColor: 'var(--accent)' }} />
         ) : <span style={{ color: 'var(--text-mute)' }}>—</span>}
+        {metal && !autoBhav && line.bhav === null && (
+          <small style={{ display: 'block', color: 'var(--neg)' }}>no rate set — enter bhav</small>
+        )}
       </td>
       <td><button className="btn" aria-label="Remove line" onClick={onRemove}>×</button></td>
     </tr>
