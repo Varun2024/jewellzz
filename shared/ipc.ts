@@ -25,6 +25,7 @@ export const CH = {
   partiesUpdate: 'parties.update',
   partiesDelete: 'parties.delete',
   partyPots: 'parties.pots',
+  receivePost: 'receive.post',
   itemsList: 'items.list',
   itemsCreate: 'items.create',
   itemsUpdate: 'items.update',

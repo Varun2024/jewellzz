@@ -12,6 +12,7 @@ import { runBackupNow } from './backup';
 import { printSaleInvoice } from './print';
 import { writeCsvSales, writeCsvPurchases } from './export';
 import { partyPots } from './party-ledger';
+import { postReceive } from './receive';
 import { fineWeightUg } from '../shared/purity';
 import { computeGstr1, computeGstr3b, computeHsnSummary, writeGstr1Csv, writeGstr3bCsv, writeHsnCsv } from './gst';
 
@@ -1306,6 +1307,70 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     } finally {
       db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
       db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+    }
+  });
+
+  await step('receive: unified non-GST post -> lots + per-metal party pots + conserved convert/reverse', () => {
+    const gItem = mk(`SM-RC-G-${run}`, `Smoke Receive Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const sItem = mk(`SM-RC-S-${run}`, `Smoke Receive Silver ${run}`, 'silver', 'gms', '999', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke Receive ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const r = postReceive(db, {
+        partyId: pid, billNo: `RC-${run}`, docType: 'challan', billDate: now,
+        lines: [
+          { itemId: gItem, stamp: '22k', receivedWtUg: 84_600_000, panniWtUg: 2_200_000, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 4_378_800 },
+          { itemId: sItem, stamp: '999', receivedWtUg: 120_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 0 },
+        ],
+        settlement: { metalGiven: [{ category: 'gold', stamp: '22k', grossUg: 50_000_000 }], cashPaidPaise: 0, method: 'metal', includeMetal: true },
+      });
+      chk('lotIds', r.lotIds.length, 2);
+      const dt = db.prepare('SELECT doc_type FROM purchase_bills WHERE id = ?').get(r.billId) as any;
+      chk('doc_type', dt.doc_type, 'challan');
+      const p = partyPots(db, pid);
+      chk('goldFineUg', p.goldFineUg, fineWeightUg(82_400_000 - 50_000_000, 'gold', '22k'));
+      chk('silverFineUg', p.silverFineUg, fineWeightUg(120_000_000, 'silver', '999'));
+      chk('cashPaise', p.cashPaise, 4_378_800);
+      if (p.goldFineUg === p.silverFineUg) throw new Error('gold and silver pots were summed');
+      // shop mirrors: metal debit-credit nets match party gross per metal; cash mirrors party cash
+      const mm = db.prepare(`SELECT category, COALESCE(SUM(debit_ug - credit_ug),0) n FROM metal_ledger WHERE ref_type='receive' AND ref_id = ? GROUP BY category`).all(r.billId) as any[];
+      chk('metal_ledger gold net', mm.find((x) => x.category === 'gold')?.n, 32_400_000);
+      chk('metal_ledger silver net', mm.find((x) => x.category === 'silver')?.n, 120_000_000);
+      const cm = db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE ref_type='receive' AND ref_id = ?`).get(r.billId) as any;
+      chk('cash_ledger net', cm.n, 4_378_800);
+
+      // µg conservation: convert 3 pieces from the gold lot, reverse one
+      const goldLot = r.lotIds[0];
+      const d = (gross: number) => ({
+        itemId: gItem, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const { pieceIds } = convertLot(db, { lotId: goldLot, pieces: [d(3_000_000), d(2_000_000), d(1_000_000)] });
+      reverseConvert(db, pieceIds[0]);
+      const ph = pieceIds.join(',');
+      const net = db.prepare(`SELECT COALESCE(SUM(delta_wt_ug),0) n FROM stock_ledger WHERE lot_id = ? OR piece_id IN (${ph})`).get(goldLot) as any;
+      chk('stock_ledger net == received', net.n, 84_600_000);
+      const lot = db.prepare('SELECT remaining_wt_ug FROM stock_lots WHERE id = ?').get(goldLot) as any;
+      const act = db.prepare(`SELECT COALESCE(SUM(gross_wt_ug),0) n FROM pieces WHERE id IN (${ph}) AND status='in_stock' AND active=1`).get() as any;
+      chk('remaining + active pieces == received', lot.remaining_wt_ug + act.n, 84_600_000);
+      return `lots ${r.lotIds.length}, gold fine ${p.goldFineUg}, silver fine ${p.silverFineUg}, cash ${p.cashPaise}`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id IN (?, ?))`).run(gItem, sItem);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id IN (?, ?))`).run(gItem, sItem);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id IN (?, ?)').run(gItem, sItem);
+      db.prepare('DELETE FROM pieces WHERE item_id IN (?, ?)').run(gItem, sItem);
+      db.prepare('DELETE FROM stock_lots WHERE item_id IN (?, ?)').run(gItem, sItem);
+      db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id IN (?, ?)').run(gItem, sItem);
     }
   });
 
