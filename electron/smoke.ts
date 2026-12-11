@@ -1282,7 +1282,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
 
   await step('party pots: per-metal fine derived from gross, cash incl. opening', () => {
     const pid = Number((db.prepare(
-      `INSERT INTO parties (name, role, opening_cash) VALUES (?, 'customer', 300000) RETURNING id`,
+      `INSERT INTO parties (name, role, opening_cash, opening_metal_ug) VALUES (?, 'customer', 300000, 5000000) RETURNING id`,
     ).get(`Smoke Pots ${run}`) as any).id);
     try {
       const ins = db.prepare(
@@ -1296,6 +1296,8 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
       chk('goldFineUg', p.goldFineUg, fineWeightUg(6_000_000, 'gold', '22k'));
       chk('silverFineUg', p.silverFineUg, fineWeightUg(100_000_000, 'silver', '999'));
+      chk('goldFineUg literal (22k = 9166bp)', p.goldFineUg, 5_499_600);
+      // opening_metal_ug = 5_000_000 on the party must not leak into any metal pot
       chk('cashPaise', p.cashPaise, 800000);
       if (p.goldFineUg === p.silverFineUg) throw new Error('gold and silver pots were summed');
       const g = p.byStamp.find((b) => b.category === 'gold' && b.stamp === '22k');
