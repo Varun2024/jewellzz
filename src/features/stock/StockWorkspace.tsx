@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import type { StockMode } from './useScanner';
 import { RegisterView } from './RegisterView';
 import { ReceiveFlow } from './ReceiveFlow';
 import { TagFlow } from './TagFlow';
 import { CountFlow } from './CountFlow';
+import { PartiesLedger } from './PartiesLedger';
 
 const MODE_TITLE: Record<Exclude<StockMode, 'register'>, string> = {
   receive: 'Receive',
@@ -12,17 +12,6 @@ const MODE_TITLE: Record<Exclude<StockMode, 'register'>, string> = {
   count: 'Count',
   parties: 'Parties',
 };
-
-// STUB mount points — C2–C5 replace each mode placeholder.
-function Stub({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div style={{ padding: 'var(--container-pad)' }}>
-      <h2 style={{ fontSize: 'var(--t-lg)', fontWeight: 600, margin: 0 }}>{title}</h2>
-      <p style={{ color: 'var(--text-mute)' }}>Placeholder — not built yet.</p>
-      {children}
-    </div>
-  );
-}
 
 export function StockWorkspace() {
   const [mode, setMode] = useState<StockMode>('register');
@@ -48,7 +37,7 @@ export function StockWorkspace() {
       {mode === 'receive' ? <ReceiveFlow onDone={() => setMode('register')} />
         : mode === 'tag' ? <TagFlow onDone={() => setMode('register')} />
         : mode === 'count' ? <CountFlow onDone={() => setMode('register')} />
-        : <Stub title={MODE_TITLE[mode]} />}
+        : <PartiesLedger onNewBill={() => setMode('receive')} />}
     </div>
   );
 }
