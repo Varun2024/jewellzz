@@ -4,6 +4,7 @@ import type { StockMode } from './useScanner';
 import { RegisterView } from './RegisterView';
 import { ReceiveFlow } from './ReceiveFlow';
 import { TagFlow } from './TagFlow';
+import { CountFlow } from './CountFlow';
 
 const MODE_TITLE: Record<Exclude<StockMode, 'register'>, string> = {
   receive: 'Receive',
@@ -46,6 +47,7 @@ export function StockWorkspace() {
       </div>
       {mode === 'receive' ? <ReceiveFlow onDone={() => setMode('register')} />
         : mode === 'tag' ? <TagFlow onDone={() => setMode('register')} />
+        : mode === 'count' ? <CountFlow onDone={() => setMode('register')} />
         : <Stub title={MODE_TITLE[mode]} />}
     </div>
   );
