@@ -14,12 +14,33 @@ import { isSoundEnabled, setSoundEnabled, bell as previewBell } from '@/lib/soun
 
 export function SettingsScreen() {
   return (
-    <div className="ds-v2 mood-book" style={{ padding: 'var(--container-pad)', height: '100%', overflow: 'auto', boxSizing: 'border-box' }}>
-      <div style={{ maxWidth: 900, display: 'flex', flexDirection: 'column', gap: 'var(--s5)' }}>
-        <CompanyCard />
-        <RatesCard />
-        <SoundCard />
-        <UsersCard />
+    <div className="ds-v2 mood-book set-page" style={{ padding: 'var(--container-pad)', height: '100%', overflow: 'auto', boxSizing: 'border-box' }}>
+      <div style={{ maxWidth: 1000, margin: '0 auto', display: 'grid', gridTemplateColumns: '184px 1fr', gap: 'var(--s6)', alignItems: 'start' }}>
+
+        {/* Index rail — calm anchors into each group */}
+        <nav style={{ position: 'sticky', top: 0, display: 'flex', flexDirection: 'column', gap: 2, paddingTop: 'var(--s2)' }}>
+          <div style={{
+            fontFamily: 'var(--font-display)', fontStyle: 'italic', fontWeight: 500,
+            fontSize: 26, letterSpacing: '-0.01em', color: 'var(--text)', marginBottom: 'var(--s3)',
+          }}>
+            Settings
+          </div>
+          <a href="#set-company" className="set-nav">Company</a>
+          <a href="#set-rates" className="set-nav">Metal rates</a>
+          <a href="#set-sound" className="set-nav">Sound</a>
+          <a href="#set-users" className="set-nav">Users &amp; PINs</a>
+          <div style={{ marginTop: 'var(--s4)', fontSize: 'var(--t-xs)', color: 'var(--text-faint)', lineHeight: 1.5 }}>
+            how the shop runs — details on every invoice, the day's rates, and who can sign in.
+          </div>
+        </nav>
+
+        {/* Sections */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s5)' }}>
+          <div id="set-company"><CompanyCard /></div>
+          <div id="set-rates"><RatesCard /></div>
+          <div id="set-sound"><SoundCard /></div>
+          <div id="set-users"><UsersCard /></div>
+        </div>
       </div>
     </div>
   );

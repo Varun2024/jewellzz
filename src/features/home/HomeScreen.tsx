@@ -4,33 +4,17 @@
  * identity, less visual noise while reading.
  */
 
-import { useEffect, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync } from '@/lib/useAsync';
-import { Weighing } from '@/components/Weighing';
 import type { Item, MetalRate } from '@shared/ipc';
 import { Sheet, Button, Rupee, Weight, Num, Pill, Progress } from '@/components/ui';
 import { BalancedMark, SilentCounterMark } from '@/components/illustrations';
+import { GuillocheRose } from '@/components/BrandGraphics';
 import { useAnimatedNumber } from '@/lib/useAnimatedNumber';
 
 type MyUser = { id: number; name: string; role: 'owner' | 'counter' };
 
 export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: () => void }) {
-  // Mark that Home has been shown today — same contract as v1.
-  useEffect(() => {
-    try {
-      const today = new Date().toISOString().slice(0, 10);
-      localStorage.setItem('jewelzz.home.lastShown', today);
-    } catch { /* ignore */ }
-  }, []);
-
-  // One-shot Weighing — plays on mount, auto-clears so it doesn't loop forever.
-  const [weighKey, setWeighKey] = useState(0);
-  useEffect(() => {
-    const id = setTimeout(() => setWeighKey((k) => k + 1), 50);
-    return () => clearTimeout(id);
-  }, []);
-
   const rates = useAsync<MetalRate[]>(() => invoke(CH.ratesList));
   const items = useAsync<Item[]>(() => invoke(CH.itemsList));
 
@@ -56,49 +40,50 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
 
   return (
     <div className="ds-v2 mood-book" style={{ padding: 'var(--container-pad)', height: '100%', overflow: 'auto', boxSizing: 'border-box' }}>
-      <div style={{ maxWidth: 900, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 'var(--s7)', padding: 'var(--s5) 0' }}>
+      <div style={{ maxWidth: 940, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 'var(--s6)', padding: 'var(--s6) 0' }}>
 
-        {/* Hero — one-shot Weighing + greeting */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div key={weighKey}>
-            <Weighing size={88} mode="once" />
-          </div>
-          <div style={{
-            marginTop: 'var(--s3)',
-            fontSize: 24,
-            fontWeight: 500,
-            color: 'var(--text)',
-            letterSpacing: '-0.01em',
-          }}>
-            {greeting()}, {me.name.toLowerCase()}
-          </div>
-          <div style={{ marginTop: 6, fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>
-            {formatToday()}
-            {yesterdayCount > 0 && (
-              <> · you weighed <b style={{ color: 'var(--text)' }}>{yesterdayCount} {yesterdayCount === 1 ? 'bill' : 'bills'}</b> yesterday</>
-            )}
-          </div>
-        </div>
-
-        {/* Four cards */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s4)' }}>
-
-          <Sheet title="Today's rates">
-            {rates.loading ? <Progress />
-              : rates.error ? <InlineAlert message={rates.error} onDismiss={() => rates.reload()} />
-              : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
-                  <RateLine label="Au 22k" rate={au22k} />
-                  <RateLine label="Ag 925" rate={ag925} />
-                  {au22k && (
-                    <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-faint)', paddingTop: 'var(--s1)' }}>
-                      set {relTime(au22k.updatedAt)} · by {au22k.updatedBy}
-                    </div>
-                  )}
-                </div>
+        {/* Hero band — greeting + the day's action on the left, guilloché rose alongside */}
+        <header style={{
+          display: 'grid', gridTemplateColumns: '1fr auto', gap: 'var(--s5)', alignItems: 'center',
+          paddingBottom: 'var(--s5)', borderBottom: '1px solid var(--border)',
+        }}>
+          <div>
+            <h1 style={{
+              margin: 0,
+              fontFamily: 'var(--font-display)', fontStyle: 'italic', fontWeight: 500,
+              fontSize: 38, lineHeight: 1.04, letterSpacing: '-0.02em', color: 'var(--text)',
+            }}>
+              {greeting()}, {me.name.toLowerCase()}
+            </h1>
+            <div style={{ marginTop: 'var(--s2)', fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>
+              {formatToday()}
+              {yesterdayCount > 0 && (
+                <> · you weighed <b style={{ color: 'var(--text)' }}>{yesterdayCount} {yesterdayCount === 1 ? 'bill' : 'bills'}</b> yesterday</>
               )}
-          </Sheet>
+            </div>
+            <div style={{ marginTop: 'var(--s4)', display: 'flex', alignItems: 'center', gap: 'var(--s3)' }}>
+              <Button variant="primary" kbd="F2" onClick={onOpenCounter} style={{ height: 44, padding: '0 22px', fontSize: 'var(--t-md)' }}>
+                Open the counter
+              </Button>
+              <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-faint)' }}>F2 any morning skips straight here</span>
+            </div>
+          </div>
+          <div style={{ color: 'var(--ink-600)', justifySelf: 'end' }}>
+            <GuillocheRose size={132} />
+          </div>
+        </header>
 
+        {/* Rates — the day's anchor, given real weight */}
+        <section>
+          <SectionLabel>today's rates</SectionLabel>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s4)', marginTop: 'var(--s3)' }}>
+            <RateBig label="Au 22k" rate={au22k} loading={rates.loading} />
+            <RateBig label="Ag 925" rate={ag925} loading={rates.loading} />
+          </div>
+        </section>
+
+        {/* Bento — the case wide on the left, waiting + yesterday stacked on the right */}
+        <section style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: 'var(--s4)', alignItems: 'start' }}>
           <Sheet title="Sitting in your case">
             {items.loading ? <Progress />
               : items.error ? <InlineAlert message={items.error} onDismiss={() => items.reload()} />
@@ -117,6 +102,7 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
               )}
           </Sheet>
 
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s4)' }}>
           <Sheet title="Waiting on you">
             {(openApprovals.loading || allOrders.loading || karigarBalances.loading) ? <Progress /> : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
@@ -154,22 +140,8 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
                 /* yesterdayTotal is already count-up smoothed via useAnimatedNumber */
               )}
           </Sheet>
-        </div>
-
-        {/* Enter */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--s2)' }}>
-          <Button
-            variant="primary"
-            kbd="F2"
-            onClick={onOpenCounter}
-            style={{ height: 44, padding: '0 24px', fontSize: 'var(--t-md)' }}
-          >
-            Open the counter
-          </Button>
-          <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-faint)' }}>
-            this page appears once a day — F2 any morning skips straight to the counter
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
@@ -177,15 +149,44 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
 
 /* -------------------------- small bits -------------------------- */
 
-function RateLine({ label, rate }: { label: string; rate: MetalRate | undefined }) {
+function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-      <span style={{ color: 'var(--text-mute)', fontSize: 'var(--t-sm)' }}>{label}</span>
-      <span style={{ fontSize: 'var(--t-lg)' }}>
-        {rate
-          ? <><Rupee paise={rate.ratePaisePerG} /><span style={{ color: 'var(--text-mute)', fontSize: 'var(--t-sm)', marginLeft: 2 }}>/g</span></>
-          : <span style={{ color: 'var(--text-faint)' }}>—</span>}
-      </span>
+    <div style={{
+      fontFamily: 'var(--font-display)', fontStyle: 'italic',
+      fontSize: 'var(--t-sm)', letterSpacing: '0.02em', color: 'var(--text-mute)',
+    }}>
+      — {children}
+    </div>
+  );
+}
+
+function RateBig({ label, rate, loading }: { label: string; rate: MetalRate | undefined; loading: boolean }) {
+  return (
+    <div style={{
+      padding: 'var(--s4)',
+      borderRadius: 'var(--radius-lg, 14px)',
+      background: 'var(--surface)',
+      border: '1px solid var(--border)',
+      boxShadow: 'var(--shadow-card)',
+    }}>
+      <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>{label}</div>
+      {loading ? (
+        <div style={{ marginTop: 'var(--s2)' }}><Progress /></div>
+      ) : (
+        <div style={{
+          marginTop: 6, fontFamily: 'var(--font-mono)', fontSize: 30,
+          color: 'var(--text)', fontVariantNumeric: 'tabular-nums', lineHeight: 1,
+        }}>
+          {rate
+            ? <><Rupee paise={rate.ratePaisePerG} /><span style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}> /g</span></>
+            : <span style={{ color: 'var(--text-faint)' }}>—</span>}
+        </div>
+      )}
+      {rate && (
+        <div style={{ marginTop: 'var(--s2)', fontSize: 'var(--t-xs)', color: 'var(--text-faint)' }}>
+          set {relTime(rate.updatedAt)} · {rate.updatedBy}
+        </div>
+      )}
     </div>
   );
 }
@@ -253,14 +254,4 @@ function summarizeCase(items: Item[]): CaseSummary {
     else if (it.category === 'artificial') acc.artificialPcs += it.onHandQty;
   }
   return acc;
-}
-
-/** Public helper for App.tsx to decide whether to auto-land here. */
-export function shouldShowHomeToday(): boolean {
-  try {
-    const today = new Date().toISOString().slice(0, 10);
-    return localStorage.getItem('jewelzz.home.lastShown') !== today;
-  } catch {
-    return false;
-  }
 }

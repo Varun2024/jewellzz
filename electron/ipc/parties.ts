@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { getDb } from '../db';
 import { CH, PartyInput, type Party } from '../../shared/ipc';
 import { camelize } from '../mappers';
+import { partyPots, postConversion, recordPayment } from '../party-ledger';
+import { ConversionInput, PaymentInput } from '../../shared/party-ledger';
+import { currentActor } from '../auth';
 import { on, audit } from './_shared';
 
 export function register(ipc: IpcMain): void {
@@ -45,6 +48,13 @@ export function register(ipc: IpcMain): void {
       return camelize<Party>(row);
     },
   );
+
+  on(ipc, CH.partyPots, z.object({ partyId: z.number().int().positive() }), ({ partyId }) =>
+    partyPots(getDb(), partyId),
+  );
+
+  on(ipc, CH.partyConvert, ConversionInput, (p) => postConversion(getDb(), p, currentActor()));
+  on(ipc, CH.partyPay, PaymentInput, (p) => recordPayment(getDb(), p, currentActor()));
 
   on(ipc, CH.partiesDelete, z.object({ id: z.number().int() }), ({ id }) => {
     const db = getDb();

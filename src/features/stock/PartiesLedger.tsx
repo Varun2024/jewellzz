@@ -1,0 +1,191 @@
+/* Parties / Ledger — per-party gold / silver / cash pots and the append-only movement history.
+ * Sign convention (locked): Σ(debit − credit); NEGATIVE = the shop owes the party.
+ * Read-only here except the two forms in PartyActions, which post via partyPay / partyConvert. */
+
+import { useState } from 'react';
+import { CH, invoke } from '@/lib/ipc';
+import { useAsync } from '@/lib/useAsync';
+import { fmtFineGrams, fmtPaise } from '@/lib/format';
+import { fineWeightUg } from '@shared/purity';
+import type { Party } from '@shared/ipc';
+import type { PartyPots } from '@shared/party-ledger';
+import { PaymentForm, ConversionForm } from './PartyActions';
+
+interface LedgerRow {
+  id: number; ts: number; refType: string; kind: 'cash' | 'metal';
+  category: string | null; stamp: string | null; debit: number; credit: number; note: string | null; balance: number;
+}
+type Panel = 'payment' | 'conversion' | null;
+
+/** Signed delta, same direction as the pots: − = we owe more (red), + = we owe less (green). */
+function Delta({ value, text }: { value: number; text: string }) {
+  if (value === 0) return <span style={{ color: 'var(--mut)' }}>—</span>;
+  return <span className={value < 0 ? 'pos' : 'neg'}>{value < 0 ? '−' : '+'}{text}</span>;
+}
+
+const fineOf = (r: LedgerRow, ug: number) => fineWeightUg(ug, r.category ?? '', r.stamp ?? '');
+const dateOf = (ts: number) => new Date(ts * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+const label = (r: LedgerRow) =>
+  `${r.refType}${r.kind === 'metal' ? ` — ${r.category} ${r.stamp}` : ''}${r.note ? ` · ${r.note}` : ''}`;
+const moneyText = (n: number) => `${n < 0 ? '−' : ''}${fmtPaise(Math.abs(n))}`;
+const oweTag = (v: number) => (v < 0 ? 'owe ' : '');
+
+/** `opening` = cash pot minus the ledger's cash deltas; ledgerParty's running cash balance starts at 0. */
+function History({ rows, opening }: { rows: LedgerRow[]; opening: number }) {
+  if (rows.length === 0 && opening === 0) return <div className="jz-state">No movements yet.</div>;
+  return (
+    <table className="lg">
+      <thead><tr>
+        <th>date</th><th>movement</th><th>gold Δ (g)</th><th>cash Δ</th><th>balance</th>
+      </tr></thead>
+      <tbody>
+        {[...rows].reverse().map((r) => {
+          const net = r.debit - r.credit;
+          const fine = r.kind === 'metal' ? fineOf(r, net) : 0;
+          return (
+            <tr key={r.id}>
+              <td>{dateOf(r.ts)}</td>
+              <td className="w">{label(r)}</td>
+              <td>{r.kind === 'metal' ? <Delta value={net} text={fmtFineGrams(Math.abs(fine))} /> : <span style={{ color: 'var(--mut)' }}>—</span>}</td>
+              <td>{r.kind === 'cash' ? <Delta value={net} text={fmtPaise(Math.abs(net))} /> : <span style={{ color: 'var(--mut)' }}>—</span>}</td>
+              <td className="runbal">
+                {r.kind === 'metal'
+                  ? `${r.category} ${r.stamp}: ${r.balance < 0 ? '−' : ''}${fmtFineGrams(Math.abs(fineOf(r, r.balance)))} g`
+                  : moneyText(r.balance + opening)}
+              </td>
+            </tr>
+          );
+        })}
+        {opening !== 0 && (
+          <tr>
+            <td>—</td>
+            <td className="w">Opening balance</td>
+            <td><span style={{ color: 'var(--mut)' }}>—</span></td>
+            <td><Delta value={opening} text={fmtPaise(Math.abs(opening))} /></td>
+            <td className="runbal">{moneyText(opening)}</td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+function MiniChips({ pots }: { pots: PartyPots }) {
+  const settled = pots.goldFineUg === 0 && pots.silverFineUg === 0 && pots.cashPaise === 0;
+  return (
+    <div className="mini">
+      {pots.goldFineUg !== 0 && <span className="au">Au {oweTag(pots.goldFineUg)}<b>{fmtFineGrams(Math.abs(pots.goldFineUg))}</b></span>}
+      {pots.silverFineUg !== 0 && <span className="ag">Ag {oweTag(pots.silverFineUg)}<b>{fmtFineGrams(Math.abs(pots.silverFineUg))}</b></span>}
+      {pots.cashPaise !== 0 && <span>{oweTag(pots.cashPaise)}<b>{fmtPaise(Math.abs(pots.cashPaise))}</b></span>}
+      {settled && <span>settled</span>}
+    </div>
+  );
+}
+
+export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
+  const [partyId, setPartyId] = useState<number | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [query, setQuery] = useState('');
+
+  const parties = useAsync<Party[]>(() => invoke(CH.partiesList), []);
+  const potsAll = useAsync<Record<number, PartyPots>>(async () => {
+    const list = parties.data ?? [];
+    const all = await Promise.all(list.map((p) => invoke<PartyPots>(CH.partyPots, { partyId: p.id })));
+    return Object.fromEntries(list.map((p, i) => [p.id, all[i]]));
+  }, [parties.data]);
+  const history = useAsync<LedgerRow[]>(
+    () => (partyId ? invoke(CH.ledgerParty, { partyId }) : Promise.resolve([])), [partyId]);
+
+  const selected = (parties.data ?? []).find((p) => p.id === partyId) ?? null;
+  const pots = partyId ? potsAll.data?.[partyId] : undefined;
+  const q = query.trim().toLowerCase();
+  const shown = (parties.data ?? []).filter((p) => p.name.toLowerCase().includes(q));
+
+  function refresh() { void potsAll.reload(); void history.reload(); }
+  const posted = () => { setPanel(null); refresh(); };
+
+  const opening = pots && history.data
+    ? pots.cashPaise - history.data.filter((r) => r.kind === 'cash').reduce((a, r) => a + r.debit - r.credit, 0)
+    : 0;
+
+  return (
+    <>
+      {parties.error && <div className="jz-alert">{parties.error}</div>}
+      {potsAll.error && <div className="jz-alert">{potsAll.error}</div>}
+
+      <div className="pz-frame">
+        <div className="pz-body">
+          <div className="plist">
+            <div className="psearch">
+              <input aria-label="Search parties" placeholder="🔍 search parties…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </div>
+            <div className="plist-scroll">
+              {parties.loading && <div className="jz-state">Loading…</div>}
+              {!parties.loading && shown.length === 0 && <div className="jz-state">No parties.</div>}
+              {shown.map((p) => {
+                const pp = potsAll.data?.[p.id];
+                return (
+                  <button key={p.id} className={`prow${p.id === partyId ? ' sel' : ''}`} aria-pressed={p.id === partyId}
+                    onClick={() => { setPartyId(p.id); setPanel(null); }}>
+                    <div className="nm">{p.name}</div>
+                    <div className="ty">{p.role}</div>
+                    {pp && <MiniChips pots={pp} />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pdet">
+            {!selected ? (
+              <div className="jz-state" style={{ margin: 'auto' }}>Pick a party.</div>
+            ) : (
+              <>
+                <div className="pdhead">
+                  <h3>{selected.name} <span className="ty">· {selected.role}</span></h3>
+                  {pots ? (
+                    <div className="pots">
+                      <div className={`pot${pots.goldFineUg < 0 ? ' owe' : ''}`}>
+                        <div className="k">gold · fine</div>
+                        <div className="v">{fmtFineGrams(Math.abs(pots.goldFineUg))} <small>g{pots.goldFineUg < 0 ? ' owed' : ''}</small></div>
+                      </div>
+                      <div className={`pot${pots.silverFineUg < 0 ? ' owe' : ''}`}>
+                        <div className="k">silver · fine</div>
+                        <div className="v">{fmtFineGrams(Math.abs(pots.silverFineUg))} <small>g{pots.silverFineUg < 0 ? ' owed' : ''}</small></div>
+                      </div>
+                      <div className={`pot${pots.cashPaise < 0 ? ' owe' : ''}`}>
+                        <div className="k">cash</div>
+                        <div className="v">{fmtPaise(Math.abs(pots.cashPaise))} <small>{pots.cashPaise < 0 ? 'owed' : ''}</small></div>
+                      </div>
+                    </div>
+                  ) : <div className="jz-state">Loading balances…</div>}
+                </div>
+
+                <div className="acts">
+                  <button className="act" onClick={onNewBill}>＋ New bill (receive)</button>
+                  <button className={`act${panel === 'payment' ? ' on' : ''}`} aria-pressed={panel === 'payment'}
+                    onClick={() => setPanel(panel === 'payment' ? null : 'payment')}>Record payment</button>
+                  <button className={`act${panel === 'conversion' ? ' on' : ''}`} aria-pressed={panel === 'conversion'}
+                    onClick={() => setPanel(panel === 'conversion' ? null : 'conversion')}>Record conversion</button>
+                </div>
+
+                {panel === 'payment' && <PaymentForm partyId={selected.id} pots={pots} onPosted={posted} />}
+                {panel === 'conversion' && <ConversionForm partyId={selected.id} pots={pots} onPosted={posted} />}
+
+                <div className="led">
+                  <div className="ledhead"><span>Movements — newest first</span><span>append-only · reversal = contra row</span></div>
+                  {history.loading && <div className="jz-state">Loading…</div>}
+                  {history.error && <div className="jz-alert">{history.error}</div>}
+                  {history.data && pots && <History rows={history.data} opening={opening} />}
+                </div>
+                <div className="pnote">
+                  Red = we owe the party · green = reduces what we owe. Gold and silver never net against cash.
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

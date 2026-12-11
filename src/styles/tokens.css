@@ -24,13 +24,15 @@
   --pos-500: #2F7A4B;
   --neg-500: #B23A2A;
 
-  /* ---------- semantic ---------- */
-  --bg:            var(--paper-100);
-  --surface:       var(--paper-50);
-  --surface-hi:    var(--paper-200);
-  --border:        rgba(20, 18, 16, 0.10);
-  --border-strong: rgba(20, 18, 16, 0.28);
-  --text:          var(--ink-900);
+  /* ---------- semantic ---------- *
+   * Values aligned to the approved stock mockups: parchment #F6F2EA body,
+   * warm near-white #FFFDF8 card, warm-tan hairlines, warm ink. */
+  --bg:            #F6F2EA;
+  --surface:       #FFFDF8;
+  --surface-hi:    #FBF6EA;
+  --border:        #E3DBCB;
+  --border-strong: #CBBFA6;
+  --text:          #2A2317;
   --text-mute:     var(--ink-400);
   --text-faint:    rgba(20, 18, 16, 0.40);
   --accent:        var(--gold-500);
@@ -52,9 +54,13 @@
   --s7: 32px;
   --s8: 40px;
 
-  /* ---------- radius (max 6px) ---------- */
-  --radius-1: 4px;
-  --radius-2: 6px;
+  /* ---------- radius (soft, matching the mockups) ---------- */
+  --radius-1: 8px;
+  --radius-2: 10px;
+  --radius-lg: 14px;
+
+  /* ---------- elevation ---------- */
+  --shadow-card: 0 10px 30px rgba(60, 45, 20, 0.08);
 
   /* ---------- density (counter mood default) ---------- */
   --row-h:         28px;
@@ -75,6 +81,7 @@
 
   --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Roboto Mono", "SF Mono", Menlo, monospace;
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
 
   /* ---------- motion shelf ---------- */
   --motion-quick:    100ms;
@@ -455,8 +462,8 @@
   background: color-mix(in oklab, var(--gold-500) 12%, transparent);
   border-color: color-mix(in oklab, var(--gold-500) 30%, transparent);
 }
-.ds-v2 .pill--pos { color: var(--pos); }
-.ds-v2 .pill--neg { color: var(--neg); }
+.ds-v2 .pill--pos { color: #2e7d43; background: #e7f3e9; border-color: #bfe0c7; }
+.ds-v2 .pill--neg { color: #b03a24; background: #f6e3e0; border-color: #e3b3a8; }
 
 /* --- Menu (autocomplete dropdown) ------------------------- */
 .ds-v2 .menu {

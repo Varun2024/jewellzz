@@ -3,7 +3,6 @@ import { CH, invoke } from '@/lib/ipc';
 import { Shell } from './app/Shell';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { BootScreen } from './features/boot/BootScreen';
-import { shouldShowHomeToday } from './features/home/HomeScreen';
 
 type CurrentUser = { id: number; name: string; role: 'owner' | 'counter' };
 
@@ -56,7 +55,9 @@ export default function App() {
 
   // Owner lands on the Today screen the first time they log in on a given day.
   // Counter role and same-day subsequent logins go straight to Sale.
-  const initialActive = me.role === 'owner' && shouldShowHomeToday() ? 'home' : 'sale';
+  // Owners always land on Today first; counters have no Today page, so they
+  // open straight on the counter.
+  const initialActive = me.role === 'owner' ? 'home' : 'sale';
 
   return <Shell status={ping} me={me} onLogout={onLogout} initialActive={initialActive} />;
 }

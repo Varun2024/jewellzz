@@ -15,6 +15,7 @@ import * as refining from './ipc/refining';
 import * as catalog from './ipc/catalog';
 import * as reports from './ipc/reports';
 import * as inventory from './ipc/inventory';
+import * as receive from './ipc/receive';
 import * as dev from './ipc/dev';
 
 export function registerIpc(ipc: IpcMain): void {
@@ -34,5 +35,6 @@ export function registerIpc(ipc: IpcMain): void {
   catalog.register(ipc);
   reports.register(ipc);
   inventory.register(ipc);
+  receive.register(ipc);
   dev.register(ipc);
 }

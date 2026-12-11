@@ -16,8 +16,9 @@ import { useAnimatedNumber } from '@/lib/useAnimatedNumber';
 import { Weighing } from '@/components/Weighing';
 import { bell as playBell } from '@/lib/sound';
 import {
-  Sheet, Row, Button, Field, Rupee, Weight, Pill, Progress, Empty, InlineAlert, toast,
+  Sheet, Button, Field, Rupee, Weight, Pill, Empty, InlineAlert, toast,
 } from '@/components/ui';
+import { AssaySweep } from '@/components/BrandGraphics';
 
 export function SaleScreen() {
   const [companyStateCode, setCompanyStateCode] = useState('');
@@ -196,10 +197,13 @@ export function SaleScreen() {
 
   if (bootLoading) {
     return (
-      <div className="ds-v2" style={{ padding: 16 }}>
-        <Progress />
+      <div className="ds-v2" style={{
+        height: '100%', display: 'flex', flexDirection: 'column',
+        alignItems: 'center', justifyContent: 'center', gap: 'var(--s4)',
+      }}>
+        <div style={{ color: 'var(--ink-400)' }}><AssaySweep size={116} /></div>
         <div style={{
-          marginTop: 8, fontSize: 'var(--t-sm)',
+          fontSize: 'var(--t-sm)',
           color: 'var(--text-mute)', textTransform: 'uppercase', letterSpacing: '0.08em',
         }}>opening the ledger…</div>
       </div>
@@ -214,6 +218,7 @@ export function SaleScreen() {
   }
 
   const canPost = !!draft.partyId && draft.lines.length > 0 && !postMut.loading && !printMut.loading;
+  const saleDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }).toUpperCase();
 
   return (
     <div
@@ -224,15 +229,26 @@ export function SaleScreen() {
         boxSizing: 'border-box',
       }}
     >
+      <div className="ledger-frame" style={{ height: '100%' }}>
+        <div className="ledger-head">
+          <span className="ledger-title">— new sale</span>
+          <span className="meta">{saleDate} · counter bill</span>
+        </div>
+        <div className="ledger-body" style={{ padding: 0 }}>
       <div style={{
         display: 'grid',
         gridTemplateColumns: '1fr 340px',
         gap: 'var(--s4)',
         height: '100%',
         minHeight: 0,
+        padding: 'var(--s4)',
+        boxSizing: 'border-box',
       }}>
-        {/* ---------- MAIN COLUMN ---------- */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)', minWidth: 0 }}>
+        {/* ---------- MAIN COLUMN — the entry desk, the worktop ---------- */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s4)', minWidth: 0 }}>
+
+          <div className="sale-entry">
+            <div className="sale-kicker">— customer &amp; items</div>
 
           {/* Party picker */}
           <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'flex-end' }}>
@@ -341,9 +357,12 @@ export function SaleScreen() {
             />
             {scanErr && <InlineAlert message={scanErr} onDismiss={() => setScanErr('')} />}
           </div>
+          </div>
 
-          {/* Lines table */}
-          <Sheet flush style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+          {/* Line items */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)', flex: 1, minHeight: 0 }}>
+            <div className="sale-kicker">— line items</div>
+            <Sheet flush style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
             {draft.lines.length === 0 ? (
               <Empty mark="case" title="No lines yet">
                 Pick an item above — scan a SKU or search — and press ↵ to begin the bill.
@@ -450,11 +469,12 @@ export function SaleScreen() {
                 </tbody>
               </table>
             )}
-          </Sheet>
+            </Sheet>
+          </div>
         </div>
 
-        {/* ---------- RIGHT RAIL ---------- */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)', minHeight: 0, position: 'relative' }}>
+        {/* ---------- RECEIPT RAIL — the bill as a torn counter slip ---------- */}
+        <div className="sale-receipt">
           {weighingBill && (
             <div key={weighingBill} className="weighing-stage">
               <Weighing size={72} />
@@ -462,161 +482,162 @@ export function SaleScreen() {
             </div>
           )}
 
-          <Sheet title="Totals">
-            <dl className="kv">
-              <dt>Subtotal</dt>
-              <dd><Rupee paise={totals.subtotal} /></dd>
-              {totals.cgst > 0 && (<><dt>CGST</dt><dd><Rupee paise={totals.cgst} /></dd></>)}
-              {totals.sgst > 0 && (<><dt>SGST</dt><dd><Rupee paise={totals.sgst} /></dd></>)}
-              {totals.igst > 0 && (<><dt>IGST</dt><dd><Rupee paise={totals.igst} /></dd></>)}
-              <dt>Discount <span style={{ color: 'var(--text-faint)' }}>₹</span></dt>
-              <dd>
-                <input
-                  className="input input--num"
-                  style={{ width: 100, height: 24 }}
-                  type="number" step="0.01"
-                  value={draft.discount}
-                  onChange={(e) => setDraft((d) => ({ ...d, discount: Number(e.target.value) || 0 }))}
-                />
-              </dd>
-              <dt>Round-off <span style={{ color: 'var(--text-faint)' }}>₹</span></dt>
-              <dd>
-                <input
-                  className="input input--num"
-                  style={{ width: 100, height: 24 }}
-                  type="number" step="0.01"
-                  value={draft.roundOff}
-                  onChange={(e) => setDraft((d) => ({ ...d, roundOff: Number(e.target.value) || 0 }))}
-                />
-              </dd>
-            </dl>
-            <div className="keyline-gold" style={{ marginTop: 'var(--s3)' }}>
-              <Row
-                emphasize={emphasizePost}
-                style={{
-                  minHeight: 'auto', padding: '4px 0 4px 10px',
-                  border: 'none', background: 'transparent',
-                }}
-              >
-                <span className="kv__grand-label" style={{ flex: 1 }}>Total</span>
-                <span
-                  key={totalTickKey}
-                  className={totalTickKey > 0 && !emphasizePost ? 'kv__grand-value num-tick' : 'kv__grand-value'}
-                  style={{ padding: '0 4px' }}
-                >
-                  <Rupee paise={liveTotal} />
-                </span>
-              </Row>
-            </div>
-          </Sheet>
+          <div className="sale-receipt__head">
+            <span className="sale-receipt__kicker">counter bill · {saleDate}</span>
+            {draft.partyId && (
+              <span className="sale-receipt__kicker" style={{ color: 'var(--accent-press)' }}>
+                {interstate ? 'IGST' : 'CGST + SGST'}
+              </span>
+            )}
+          </div>
 
-          <Sheet title="Payment">
+          {/* running total — the receipt's hero, gold-ruled */}
+          <div className={`sale-receipt__total${emphasizePost ? ' rate-cell-flash' : ''}`}>
+            <span className="lbl">Total</span>
+            <span
+              key={totalTickKey}
+              className={totalTickKey > 0 && !emphasizePost ? 'amt num-tick' : 'amt'}
+            >
+              <Rupee paise={liveTotal} />
+            </span>
+          </div>
+
+          {/* breakdown */}
+          <dl className="kv">
+            <dt>Subtotal</dt>
+            <dd><Rupee paise={totals.subtotal} /></dd>
+            {totals.cgst > 0 && (<><dt>CGST</dt><dd><Rupee paise={totals.cgst} /></dd></>)}
+            {totals.sgst > 0 && (<><dt>SGST</dt><dd><Rupee paise={totals.sgst} /></dd></>)}
+            {totals.igst > 0 && (<><dt>IGST</dt><dd><Rupee paise={totals.igst} /></dd></>)}
+            <dt>Discount <span style={{ color: 'var(--text-faint)' }}>₹</span></dt>
+            <dd>
+              <input
+                className="input input--num"
+                style={{ width: 100, height: 24 }}
+                type="number" step="0.01"
+                value={draft.discount}
+                onChange={(e) => setDraft((d) => ({ ...d, discount: Number(e.target.value) || 0 }))}
+              />
+            </dd>
+            <dt>Round-off <span style={{ color: 'var(--text-faint)' }}>₹</span></dt>
+            <dd>
+              <input
+                className="input input--num"
+                style={{ width: 100, height: 24 }}
+                type="number" step="0.01"
+                value={draft.roundOff}
+                onChange={(e) => setDraft((d) => ({ ...d, roundOff: Number(e.target.value) || 0 }))}
+              />
+            </dd>
+          </dl>
+
+          {/* payment */}
+          <div className="sale-receipt__sec">payment</div>
+          <dl className="kv">
+            <dt>Cash</dt>
+            <dd>
+              <input
+                className="input input--num"
+                style={{ width: 100, height: 24 }}
+                type="number" step="0.01"
+                value={draft.cash}
+                onChange={(e) => setDraft((d) => ({ ...d, cash: Number(e.target.value) || 0 }))}
+              />
+            </dd>
+            <dt>Bank</dt>
+            <dd>
+              <input
+                className="input input--num"
+                style={{ width: 100, height: 24 }}
+                type="number" step="0.01"
+                value={draft.bank}
+                onChange={(e) => setDraft((d) => ({ ...d, bank: Number(e.target.value) || 0 }))}
+              />
+            </dd>
+          </dl>
+
+          {/* old gold — metal taken in part-exchange against this bill */}
+          <div className="sale-receipt__sec">old gold</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
+            <span className="og-cap">metal</span>
+            <span className="og-cap">stamp</span>
+            <span className="og-cap">weight&nbsp;·&nbsp;g</span>
+            <span className="og-cap">rate&nbsp;·&nbsp;₹/g</span>
+          </div>
+          <div className="sale-oldgold" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
+            <select
+              className="input"
+              style={{ height: 24, fontSize: 'var(--t-sm)' }}
+              value={draft.oldGold?.category ?? 'gold'}
+              onChange={(e) => setDraft((d) => ({
+                ...d,
+                oldGold: {
+                  category: e.target.value as 'gold' | 'silver',
+                  stamp: d.oldGold?.stamp ?? '22k',
+                  weight: d.oldGold?.weight ?? 0,
+                  rate: d.oldGold?.rate ?? 0,
+                },
+              }))}
+            >
+              <option value="gold">gold</option>
+              <option value="silver">silver</option>
+            </select>
+            <input
+              className="input"
+              style={{ height: 24, fontFamily: 'var(--font-mono)' }}
+              placeholder="stamp"
+              value={draft.oldGold?.stamp ?? ''}
+              onChange={(e) => setDraft((d) => ({
+                ...d,
+                oldGold: {
+                  ...(d.oldGold ?? { category: 'gold', weight: 0, rate: 0 }),
+                  stamp: e.target.value,
+                },
+              }))}
+            />
+            <input
+              className="input input--num"
+              style={{ height: 24 }}
+              placeholder="g"
+              type="number" step="0.001"
+              value={draft.oldGold?.weight ?? 0}
+              onChange={(e) => setDraft((d) => ({
+                ...d,
+                oldGold: {
+                  ...(d.oldGold ?? { category: 'gold', stamp: '22k', rate: 0 }),
+                  weight: Number(e.target.value) || 0,
+                },
+              }))}
+            />
+            <input
+              className="input input--num"
+              style={{ height: 24 }}
+              placeholder="₹/g"
+              type="number" step="0.01"
+              value={draft.oldGold?.rate ?? 0}
+              onChange={(e) => setDraft((d) => ({
+                ...d,
+                oldGold: {
+                  ...(d.oldGold ?? { category: 'gold', stamp: '22k', weight: 0 }),
+                  rate: Number(e.target.value) || 0,
+                },
+              }))}
+            />
+          </div>
+          </div>
+
+          {/* paid + balance — gold-ruled */}
+          <div className="sale-receipt__paid">
             <dl className="kv">
-              <dt>Cash</dt>
-              <dd>
-                <input
-                  className="input input--num"
-                  style={{ width: 100, height: 24 }}
-                  type="number" step="0.01"
-                  value={draft.cash}
-                  onChange={(e) => setDraft((d) => ({ ...d, cash: Number(e.target.value) || 0 }))}
-                />
-              </dd>
-              <dt>Bank</dt>
-              <dd>
-                <input
-                  className="input input--num"
-                  style={{ width: 100, height: 24 }}
-                  type="number" step="0.01"
-                  value={draft.bank}
-                  onChange={(e) => setDraft((d) => ({ ...d, bank: Number(e.target.value) || 0 }))}
-                />
+              <dt>Paid</dt>
+              <dd><Rupee paise={totals.paid} /></dd>
+              <dt className="kv__grand-label">Balance</dt>
+              <dd className={`kv__grand-value ${totals.balance > 0 ? 'kv__neg' : totals.balance < 0 ? 'kv__pos' : ''}`}>
+                <Rupee paise={totals.balance} />
               </dd>
             </dl>
-            <div style={{
-              marginTop: 'var(--s3)',
-              paddingTop: 'var(--s3)',
-              borderTop: '1px solid var(--border)',
-            }}>
-              <div style={{
-                fontSize: 'var(--t-sm)', color: 'var(--text-mute)',
-                textTransform: 'uppercase', letterSpacing: '0.04em',
-                marginBottom: 'var(--s2)',
-              }}>
-                Old gold
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
-                <select
-                  className="input"
-                  style={{ height: 24, fontSize: 'var(--t-sm)' }}
-                  value={draft.oldGold?.category ?? 'gold'}
-                  onChange={(e) => setDraft((d) => ({
-                    ...d,
-                    oldGold: {
-                      category: e.target.value as 'gold' | 'silver',
-                      stamp: d.oldGold?.stamp ?? '22k',
-                      weight: d.oldGold?.weight ?? 0,
-                      rate: d.oldGold?.rate ?? 0,
-                    },
-                  }))}
-                >
-                  <option value="gold">gold</option>
-                  <option value="silver">silver</option>
-                </select>
-                <input
-                  className="input"
-                  style={{ height: 24, fontFamily: 'var(--font-mono)' }}
-                  placeholder="stamp"
-                  value={draft.oldGold?.stamp ?? ''}
-                  onChange={(e) => setDraft((d) => ({
-                    ...d,
-                    oldGold: {
-                      ...(d.oldGold ?? { category: 'gold', weight: 0, rate: 0 }),
-                      stamp: e.target.value,
-                    },
-                  }))}
-                />
-                <input
-                  className="input input--num"
-                  style={{ height: 24 }}
-                  placeholder="g"
-                  type="number" step="0.001"
-                  value={draft.oldGold?.weight ?? 0}
-                  onChange={(e) => setDraft((d) => ({
-                    ...d,
-                    oldGold: {
-                      ...(d.oldGold ?? { category: 'gold', stamp: '22k', rate: 0 }),
-                      weight: Number(e.target.value) || 0,
-                    },
-                  }))}
-                />
-                <input
-                  className="input input--num"
-                  style={{ height: 24 }}
-                  placeholder="₹/g"
-                  type="number" step="0.01"
-                  value={draft.oldGold?.rate ?? 0}
-                  onChange={(e) => setDraft((d) => ({
-                    ...d,
-                    oldGold: {
-                      ...(d.oldGold ?? { category: 'gold', stamp: '22k', weight: 0 }),
-                      rate: Number(e.target.value) || 0,
-                    },
-                  }))}
-                />
-              </div>
-            </div>
-            <div className="keyline-gold" style={{ marginTop: 'var(--s3)' }}>
-              <dl className="kv">
-                <dt>Paid</dt>
-                <dd><Rupee paise={totals.paid} /></dd>
-                <dt className="kv__grand-label">Balance</dt>
-                <dd className={`kv__grand-value ${totals.balance > 0 ? 'kv__neg' : totals.balance < 0 ? 'kv__pos' : ''}`}>
-                  <Rupee paise={totals.balance} />
-                </dd>
-              </dl>
-            </div>
-          </Sheet>
+          </div>
 
           <Button
             variant="primary"
@@ -644,6 +665,16 @@ export function SaleScreen() {
               </span>
             </div>
           )}
+        </div>
+      </div>
+        </div>
+        <div className="ledger-foot">
+          <span>Lines <b>{draft.lines.length}</b></span>
+          <span>Total <b><Rupee paise={liveTotal} /></b></span>
+          <span style={{ marginLeft: 'auto' }}>
+            Balance <b className={totals.balance > 0 ? 'kv__neg' : totals.balance < 0 ? 'kv__pos' : ''}><Rupee paise={totals.balance} /></b>
+          </span>
+          <span style={{ color: 'var(--text-faint)' }}>F9 · weigh &amp; print</span>
         </div>
       </div>
     </div>

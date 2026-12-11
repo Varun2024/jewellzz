@@ -1,0 +1,253 @@
+/* Login — elevated split "vault" screen.
+ * Left: a burnished forest-ink showcase panel (brand + hallmark-dial hero,
+ *   a cursor-following spotlight, a slow gold shimmer, fine grain).
+ * Right: parchment sign-in — hover-lift user cards, a segmented PIN display,
+ *   and a tactile numeric keypad.
+ * Co-located like stock.css; uses the global :root + .ds-v2 tokens. */
+
+.lg-root { display: flex; height: 100%; min-height: 0; background: var(--bg); }
+
+/* ─────────────── Showcase panel ─────────────── */
+.lg-art {
+  position: relative;
+  flex: 1.08;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 52px 48px;
+  color: var(--paper);
+  background:
+    radial-gradient(130% 100% at 20% 0%, #1b433b 0%, #123029 45%, #0d241f 100%);
+}
+/* cursor spotlight — gold glow tracking the pointer (set via --mx/--my) */
+.lg-art .lg-spot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    420px circle at var(--mx, 70%) var(--my, 30%),
+    rgba(184, 137, 46, 0.22),
+    rgba(184, 137, 46, 0.06) 40%,
+    transparent 68%
+  );
+  transition: background 120ms linear;
+}
+/* fine grain so the dark panel isn't flat */
+.lg-art .lg-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.05;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+/* slow diagonal shimmer sweep */
+.lg-art::after {
+  content: "";
+  position: absolute;
+  inset: -40% -60%;
+  pointer-events: none;
+  background: linear-gradient(
+    75deg,
+    transparent 42%,
+    rgba(238, 217, 166, 0.10) 50%,
+    transparent 58%
+  );
+  animation: lg-shimmer 7.5s ease-in-out infinite;
+}
+@keyframes lg-shimmer {
+  0%, 100% { transform: translateX(-24%); opacity: 0; }
+  50%      { transform: translateX(24%);  opacity: 1; }
+}
+
+.lg-brand { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 14px; }
+.lg-lockup { display: flex; align-items: center; gap: 12px; }
+.lg-wordmark {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 500;
+  font-size: 34px;
+  letter-spacing: -0.015em;
+  color: var(--paper);
+  line-height: 1;
+}
+.lg-rule { width: 44px; height: 1px; background: var(--gold-100); opacity: 0.8; }
+.lg-kicker {
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(238, 231, 214, 0.62);
+}
+
+.lg-hero {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  color: rgba(238, 217, 166, 0.85); /* dial stroke = soft gold on dark */
+  margin: 8px 0;
+  filter: drop-shadow(0 8px 30px rgba(0, 0, 0, 0.35));
+}
+
+.lg-tagline { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 10px; }
+.lg-quote {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 20px;
+  line-height: 1.35;
+  color: var(--paper);
+  max-width: 24ch;
+}
+.lg-stamp {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(238, 231, 214, 0.5);
+}
+
+/* ─────────────── Sign-in panel ─────────────── */
+.lg-form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 32px;
+}
+.lg-card { width: 100%; max-width: 384px; display: flex; flex-direction: column; gap: 22px; }
+
+.lg-greet { display: flex; flex-direction: column; gap: 4px; }
+.lg-greet h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 26px;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.lg-greet p { margin: 0; font-size: 13px; color: var(--text-mute); }
+
+.lg-section {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--text-mute);
+  margin-bottom: 2px;
+}
+
+/* user cards */
+.lg-users { display: flex; flex-direction: column; gap: 8px; }
+.lg-user {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+  color: var(--text);
+  font: inherit;
+  transition: transform 140ms var(--ease-out-expo), box-shadow 140ms var(--ease-out-expo),
+    border-color 140ms var(--ease-out-expo);
+}
+.lg-user:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in oklab, var(--gold-500) 45%, var(--border));
+  box-shadow: 0 10px 24px rgba(60, 45, 20, 0.12);
+}
+.lg-user:active { transform: translateY(0); }
+.lg-user .av {
+  width: 38px; height: 38px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--gold-500) 12%, var(--surface));
+  color: var(--accent-press);
+}
+.lg-user.owner .av { background: color-mix(in oklab, var(--gold-500) 22%, var(--surface)); }
+.lg-user .nm { flex: 1; font-weight: 600; font-size: 15px; }
+.lg-user .chev { color: var(--text-faint); transition: transform 140ms var(--ease-out-expo), color 140ms; }
+.lg-user:hover .chev { color: var(--accent); transform: translateX(3px); }
+
+/* pin step */
+.lg-pin { display: flex; flex-direction: column; gap: 18px; }
+.lg-back {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: none; cursor: pointer;
+  color: var(--text-mute); font: inherit; font-size: 13px; padding: 0;
+}
+.lg-back:hover { color: var(--text); }
+.lg-who { display: flex; align-items: center; gap: 10px; }
+.lg-who .nm { font-family: var(--font-display); font-style: italic; font-size: 20px; color: var(--text); }
+
+/* segmented display */
+.lg-dots { display: flex; gap: 10px; justify-content: center; }
+.lg-box {
+  width: 42px; height: 50px;
+  display: grid; place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  transition: border-color 160ms var(--ease-out-expo), background 160ms var(--ease-out-expo);
+}
+.lg-box.on {
+  border-color: var(--gold-500);
+  background: color-mix(in oklab, var(--gold-500) 8%, var(--surface));
+}
+.lg-box .bead {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--gold-500);
+  animation: jz-bead-drop 360ms cubic-bezier(0.34, 1.35, 0.5, 1) both;
+}
+
+/* keypad */
+.lg-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.lg-key {
+  height: 54px;
+  display: grid; place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 90ms var(--ease-out-expo), background 120ms var(--ease-out-expo),
+    border-color 120ms var(--ease-out-expo);
+}
+.lg-key:hover { background: var(--surface-hi); border-color: var(--border-strong); }
+.lg-key:active { transform: translateY(2px); background: color-mix(in oklab, var(--gold-500) 10%, var(--surface-hi)); }
+.lg-key.util { font-size: 18px; color: var(--text-mute); }
+.lg-key.go {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-fg);
+}
+.lg-key.go:hover { background: var(--accent-press); border-color: var(--accent-press); }
+.lg-key:disabled { opacity: 0.4; cursor: default; transform: none; }
+
+.lg-hint { font-size: 11px; color: var(--text-faint); text-align: center; }
+.lg-hint b { font-family: var(--font-mono); color: var(--text-mute); font-weight: 500; }
+
+.lg-alert {
+  background: #f6e3e0; border: 1px solid #e3b3a8; color: #b03a24;
+  border-radius: 10px; padding: 10px 14px; font-size: 13px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.lg-alert button { background: none; border: none; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; }
+
+/* ─────────────── Narrow windows — drop the art panel ─────────────── */
+@media (max-width: 860px) {
+  .lg-art { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-art::after,
+  .lg-box .bead { animation: none; }
+  .lg-user:hover { transform: none; }
+}
