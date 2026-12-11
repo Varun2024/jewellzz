@@ -187,8 +187,9 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background 120ms var(--ease-out), color 120ms var(--ease-out);
+  transition: background 120ms var(--ease-out), color 120ms var(--ease-out), transform 60ms var(--ease-out);
 }
+.app-nav-item:active { transform: translateY(0.5px) scale(0.985); }
 .app-nav-item .ic { display: grid; place-items: center; width: 20px; color: var(--text-faint); transition: color 120ms var(--ease-out); }
 .app-nav-item .lbl { flex: 1; }
 .app-nav-item .kb { font-family: var(--font-mono); font-size: 10px; color: var(--text-faint); opacity: 0; transition: opacity 120ms var(--ease-out); }
@@ -347,6 +348,35 @@
   transition: background 120ms var(--ease-out), color 120ms var(--ease-out), border-color 120ms var(--ease-out);
 }
 .set-nav:hover { background: var(--surface-hi); color: var(--text); border-left-color: var(--accent); }
+
+/* Quiet per-row action chip — a bordered ghost button that firms up on hover.
+   Replaces bare text links so row CTAs read as pressable, not as copy. */
+.set-rowbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-mute);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background 120ms var(--ease-out), color 120ms var(--ease-out),
+              border-color 120ms var(--ease-out), transform 60ms var(--ease-out);
+}
+.set-rowbtn:hover { background: var(--surface-hi); border-color: var(--border-strong); color: var(--text); }
+.set-rowbtn:active { transform: translateY(0.5px); }
+.set-rowbtn:disabled { opacity: 0.5; cursor: default; }
+.set-rowbtn--danger:hover {
+  background: color-mix(in oklab, var(--neg) 9%, var(--surface));
+  border-color: color-mix(in oklab, var(--neg) 40%, var(--border));
+  color: var(--neg);
+}
 
 /* ─── Sale: the entry desk — the worktop where the bill is built.
  * Deliberately crisp and structural, a contrast to the warm receipt slip. */

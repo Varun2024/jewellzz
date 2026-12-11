@@ -5,22 +5,25 @@ import { ReceiveFlow } from './ReceiveFlow';
 import { TagFlow } from './TagFlow';
 import { CountFlow } from './CountFlow';
 import { PartiesLedger } from './PartiesLedger';
+import { nav as playNav } from '@/lib/sound';
 import './stock.css';
 
 export function StockWorkspace() {
   const [mode, setMode] = useState<StockMode>('register');
+  // Same faint click as the sidebar nav when switching verb tabs.
+  const switchMode = (m: StockMode) => { if (m !== mode) playNav(); setMode(m); };
 
   if (mode === 'register') {
-    return <RegisterView onMode={setMode} />;
+    return <RegisterView onMode={switchMode} />;
   }
 
   return (
     <div className="jz" style={{ padding: 'var(--container-pad)', display: 'flex', flexDirection: 'column' }}>
-      <button className="jz-back" onClick={() => setMode('register')}>← Register</button>
-      {mode === 'receive' ? <ReceiveFlow onDone={() => setMode('register')} />
-        : mode === 'tag' ? <TagFlow onDone={() => setMode('register')} />
-        : mode === 'count' ? <CountFlow onDone={() => setMode('register')} />
-        : <PartiesLedger onNewBill={() => setMode('receive')} />}
+      <button className="jz-back" onClick={() => switchMode('register')}>← Register</button>
+      {mode === 'receive' ? <ReceiveFlow onDone={() => switchMode('register')} />
+        : mode === 'tag' ? <TagFlow onDone={() => switchMode('register')} />
+        : mode === 'count' ? <CountFlow onDone={() => switchMode('register')} />
+        : <PartiesLedger onNewBill={() => switchMode('receive')} />}
     </div>
   );
 }
