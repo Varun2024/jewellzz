@@ -31,8 +31,8 @@ import { CatalogScreen } from '@/features/catalog/CatalogScreen';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { Bell } from '@/features/bell/Bell';
 import { ShortcutSheet } from '@/features/shortcuts/ShortcutSheet';
-import { LogoMark, Wordmark } from '@/components/Logo';
-import { Nav, Kbd, Rupee } from '@/components/ui';
+import { LogoMark } from '@/components/Logo';
+import { Kbd, Rupee } from '@/components/ui';
 
 type NavEntry = {
   key: string;
@@ -160,92 +160,49 @@ export function Shell({
       <ShortcutSheet />
 
       {/* ---------- sidebar ---------- */}
-      <aside style={{
-        width: 220,
-        background: 'var(--surface)',
-        borderRight: '1px solid var(--border)',
-        display: 'flex',
-        flexDirection: 'column',
-      }}>
-        <div style={{
-          padding: 'var(--s4)',
-          borderBottom: '1px solid var(--border)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 'var(--s2)',
-        }}>
-          <LogoMark size={28} idle={idle} boot />
+      <aside className="app-side">
+        <div className="app-brand">
+          <div className="app-brand__crest"><LogoMark size={26} idle={idle} boot /></div>
           <div style={{ minWidth: 0 }}>
-            <Wordmark size={18} />
-            <div style={{
-              fontSize: 'var(--t-xs)',
-              color: 'var(--text-mute)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              marginTop: 2,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}>Demo Jewellers</div>
+            <div className="wm">jewelzz</div>
+            <div className="sub">Demo Jewellers</div>
           </div>
         </div>
 
-        <div style={{ flex: 1, overflow: 'auto' }}>
-          <Nav>
-            {visibleNav.map((n) => {
-              const Icon = n.icon;
-              const isActive = active === n.key;
-              return (
-                <Nav.Item
-                  key={n.key}
-                  active={isActive}
-                  kbd={n.shortcut || undefined}
-                  onClick={() => setActive(n.key)}
-                  leading={<Icon size={16} active={isActive} />}
-                >
-                  {n.label}
-                </Nav.Item>
-              );
-            })}
-          </Nav>
-        </div>
+        <nav className="app-nav">
+          {visibleNav.map((n) => {
+            const Icon = n.icon;
+            const isActive = active === n.key;
+            return (
+              <button
+                key={n.key}
+                className={`app-nav-item${isActive ? ' on' : ''}`}
+                onClick={() => setActive(n.key)}
+                aria-current={isActive ? 'page' : undefined}
+              >
+                <span className="ic"><Icon size={17} active={isActive} /></span>
+                <span className="lbl">{n.label}</span>
+                {n.shortcut && <span className="kb">{n.shortcut}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
-        <div style={{
-          padding: 'var(--s3) var(--s4)',
-          borderTop: '1px solid var(--border)',
-          fontSize: 'var(--t-xs)',
-          color: 'var(--text-faint)',
-        }}>
-          <div style={{ textTransform: 'uppercase', letterSpacing: '0.08em' }}>Est. 2026</div>
-          <div style={{ fontFamily: 'var(--font-mono)', marginTop: 2 }}>v0.0.1 · offline</div>
+        <div className="app-side-foot">
+          <div className="estd">Est. 2026</div>
+          <div className="ver">v0.0.1 · offline</div>
         </div>
       </aside>
 
       {/* ---------- main pane ---------- */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         {/* Header */}
-        <header style={{
-          height: 48,
-          borderBottom: '1px solid var(--border)',
-          background: 'var(--surface)',
-          display: 'flex',
-          alignItems: 'center',
-          padding: '0 var(--container-pad)',
-          gap: 'var(--s4)',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--s3)', minWidth: 0 }}>
-            <span style={{ fontSize: 'var(--t-lg)', fontWeight: 600 }}>
-              {activeItem?.label}
-            </span>
-            <span style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: 'var(--t-sm)',
-              color: 'var(--text-mute)',
-              letterSpacing: '0.04em',
-            }}>
-              {today.toUpperCase()} · {time}
-            </span>
-          </div>
+        <header className="app-head">
+          <span className="app-head__title">{activeItem?.label}</span>
+          <span className="app-head__clock">
+            <span className="d">{today.toUpperCase()}</span>
+            <span className="t">{time}</span>
+          </span>
           <div style={{ marginLeft: 'auto' }}>
             <SearchBar
               onPick={(hit) => {
@@ -296,40 +253,23 @@ export function Shell({
         </main>
 
         {/* Status bar */}
-        <footer style={{
-          height: 28,
-          borderTop: '1px solid var(--border)',
-          background: 'var(--surface)',
-          padding: '0 var(--container-pad)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 'var(--s3)',
-          fontSize: 'var(--t-sm)',
-          color: 'var(--text-mute)',
-        }}>
-          <StatusDot ok={status.startsWith('ok')} />
-          <span>counter {status.startsWith('ok') ? 'open' : status}</span>
-          <SepDot />
+        <footer className="app-status">
+          <span className="seg">
+            <span className={`dot${status.startsWith('ok') ? '' : ' off'}`} aria-hidden />
+            counter {status.startsWith('ok') ? 'open' : status}
+          </span>
+          <span className="sep" aria-hidden />
           <RateCell label="Au22k" value={rates['gold|22k']}   delta={rateDelta['gold|22k']} />
-          <SepDot />
           <RateCell label="Ag925" value={rates['silver|925']} delta={rateDelta['silver|925']} />
 
-          <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 'var(--s2)' }}>
-            <span style={{ color: me.role === 'owner' ? 'var(--accent-press)' : 'var(--text-mute)', fontWeight: 500 }}>
-              {me.name}
-            </span>
-            <span style={{ color: 'var(--text-faint)' }}>· {me.role}</span>
-            <button
-              onClick={onLogout}
-              title="close the counter"
-              style={{
-                background: 'none', border: 'none', cursor: 'pointer',
-                color: 'var(--accent)', fontSize: 'var(--t-sm)', padding: 0,
-              }}
-            >
-              close counter
-            </button>
+          <span className="spacer" />
+          <span className="user">
+            <span className="nm">{me.name}</span>
+            <span className="role">· {me.role}</span>
           </span>
+          <button className="logout" onClick={onLogout} title="close the counter">
+            close counter
+          </button>
         </footer>
       </div>
     </div>
@@ -338,62 +278,24 @@ export function Shell({
 
 /* -------- status-bar bits -------- */
 
-function StatusDot({ ok }: { ok: boolean }) {
-  return (
-    <span
-      aria-hidden
-      style={{
-        width: 8, height: 8, borderRadius: '50%',
-        background: ok ? 'var(--pos)' : 'var(--neg)',
-        display: 'inline-block',
-        boxShadow: ok ? '0 0 0 2px color-mix(in oklab, var(--pos) 20%, transparent)' : undefined,
-      }}
-    />
-  );
-}
-
-function SepDot() {
-  return <span style={{ color: 'var(--text-faint)' }}>·</span>;
-}
-
 function RateCell({ label, value, delta }: {
   label: string;
   value: number | undefined;
   delta: 'up' | 'down' | undefined;
 }) {
   const arrow = delta === 'up' ? '▲' : delta === 'down' ? '▼' : '';
-  const color =
-    delta === 'up'   ? 'var(--pos)' :
-    delta === 'down' ? 'var(--neg)' :
-                       'var(--accent-press)';
-  // The whole cell gets a brief gold-wash flash whenever a delta ticks in — a
-  // quiet "something changed" signal in the periphery.
+  const arrowColor = delta === 'up' ? 'var(--pos)' : 'var(--neg)';
+  // The chip gets a brief gold-wash flash whenever a delta ticks in — a quiet
+  // "something changed" signal in the periphery.
   return (
-    <span
-      key={value ?? 'empty'}
-      className={delta ? 'rate-cell-flash' : undefined}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'baseline',
-        gap: 4,
-        padding: '0 4px',
-        borderRadius: 3,
-      }}
-    >
-      <span style={{ color: 'var(--text-mute)' }}>{label}</span>
+    <span key={value ?? 'empty'} className={`rate${delta ? ' rate-cell-flash' : ''}`}>
+      <span className="k">{label}</span>
       {value ? (
-        <>
-          {arrow && <span style={{ color, fontSize: 10 }}>{arrow}</span>}
-          <span style={{
-            color,
-            fontFamily: 'var(--font-mono)',
-            fontVariantNumeric: 'tabular-nums',
-          }}>
-            <Rupee paise={value} />
-            <span style={{ color: 'var(--text-mute)', marginLeft: 1 }}>/g</span>
-          </span>
-        </>
-      ) : <span style={{ color: 'var(--text-faint)' }}>—</span>}
+        <span className="v">
+          {arrow && <span className="arrow" style={{ color: arrowColor }}>{arrow} </span>}
+          <Rupee paise={value} />/g
+        </span>
+      ) : <span className="v" style={{ color: 'var(--text-faint)' }}>—</span>}
     </span>
   );
 }

@@ -4,12 +4,11 @@ import { useMemo, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtGrams, fmtFineGrams } from '@/lib/format';
-import { Sheet, Row, Empty, Progress, InlineAlert } from '@/components/ui';
 import type { Item } from '@shared/ipc';
 import type { Piece } from '@shared/inventory';
 
-const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const;
-const mute = { color: 'var(--text-mute)', fontSize: 'var(--t-sm)' } as const;
+const mute = { color: 'var(--mut)', fontSize: 12 } as const;
+const selStyle = { border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', minWidth: 240, fontFamily: 'inherit', background: 'var(--parch)' } as const;
 
 export function TagReverse({ items, onChanged }: { items: Item[]; onChanged: () => void }) {
   const [itemId, setItemId] = useState<number | null>(null);
@@ -33,29 +32,29 @@ export function TagReverse({ items, onChanged }: { items: Item[]; onChanged: () 
   }
 
   return (
-    <Sheet title="Reverse — pieces back to bulk">
-      <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'center', marginBottom: 'var(--s3)' }}>
-        <select className="input" aria-label="Design" value={itemId ?? ''} style={{ minWidth: 240 }}
+    <div>
+      <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
+        <select aria-label="Design" value={itemId ?? ''} style={selStyle}
           onChange={(e) => { setItemId(e.target.value ? Number(e.target.value) : null); setDone(null); }}>
           <option value="">Pick a design…</option>
           {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.sku})</option>)}
         </select>
         <span style={mute}>Only in-stock tagged pieces can be untagged.</span>
       </div>
-      {pieces.loading && itemId && <Progress />}
-      {pieces.error && <InlineAlert message={pieces.error} onDismiss={() => void pieces.reload()} />}
-      {reverse.error && <InlineAlert message={reverse.error} onDismiss={reverse.clearError} />}
-      {done && <div style={{ ...mute, marginBottom: 'var(--s2)' }}>{done}</div>}
-      {itemId && !pieces.loading && tagged.length === 0 && <Empty title="No in-stock tagged pieces for this design." />}
+      {pieces.loading && itemId && <div className="jz-state">Loading…</div>}
+      {pieces.error && <div className="jz-alert">{pieces.error}</div>}
+      {reverse.error && <div className="jz-alert">{reverse.error}</div>}
+      {done && <div style={{ ...mute, marginBottom: 8 }}>{done}</div>}
+      {itemId && !pieces.loading && tagged.length === 0 && <div className="jz-state">No in-stock tagged pieces for this design.</div>}
       {tagged.map((p) => (
-        <Row key={p.id}>
-          <span style={{ ...mono, fontWeight: 600, flex: 1 }}>{p.tagCode}</span>
-          <span style={{ ...mono, ...mute, marginRight: 'var(--s3)' }}>
-            {p.kind === 'pair' ? 'pair · ' : ''}{p.stamp ?? ''} · {fmtGrams(p.grossWtUg, 5)} · {fmtFineGrams(p.fineWtUg)} g fine
+        <div className="cit" key={p.id}>
+          <span className="tagc">{p.tagCode}</span>
+          <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <span style={mute}>{p.kind === 'pair' ? 'pair · ' : ''}{p.stamp ?? ''} · {fmtGrams(p.grossWtUg, 5)} · {fmtFineGrams(p.fineWtUg)} g fine</span>
+            <button className="sec" style={{ padding: '6px 12px', fontSize: 13 }} disabled={reverse.loading} onClick={() => void onReverse(p)}>Untag</button>
           </span>
-          <button className="btn" disabled={reverse.loading} onClick={() => void onReverse(p)}>Untag</button>
-        </Row>
+        </div>
       ))}
-    </Sheet>
+    </div>
   );
 }

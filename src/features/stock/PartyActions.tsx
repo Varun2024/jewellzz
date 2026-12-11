@@ -5,16 +5,9 @@ import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtFineGrams, fmtPaise, gramsToUg, rupeesToPaise } from '@/lib/format';
-import { Sheet, InlineAlert } from '@/components/ui';
 import { fineWeightUg, stampsFor } from '@shared/purity';
 import type { MetalRate } from '@shared/ipc';
 import type { ConversionInput, PaymentInput, PartyPots } from '@shared/party-ledger';
-
-import { PotChips } from './PotChips';
-
-const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const;
-const mute = { color: 'var(--text-mute)', fontSize: 'var(--t-sm)' } as const;
-const row = { display: 'flex', alignItems: 'center', gap: 'var(--s2)', flexWrap: 'wrap' } as const;
 
 type Category = 'gold' | 'silver';
 const num = (s: string) => (s.trim() !== '' && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : 0);
@@ -24,11 +17,10 @@ function StampPick({ category, stamp, onCategory, onStamp }: {
 }) {
   return (
     <>
-      <select className="input" aria-label="Metal" value={category} style={{ width: 'auto' }}
-        onChange={(e) => onCategory(e.target.value as Category)}>
+      <select aria-label="Metal" value={category} onChange={(e) => onCategory(e.target.value as Category)}>
         <option value="gold">gold</option><option value="silver">silver</option>
       </select>
-      <select className="input" aria-label="Stamp" value={stamp} style={{ width: 90 }} onChange={(e) => onStamp(e.target.value)}>
+      <select aria-label="Stamp" value={stamp} onChange={(e) => onStamp(e.target.value)}>
         <option value="">stamp</option>
         {stampsFor(category).map((s) => <option key={s} value={s}>{s}</option>)}
       </select>
@@ -39,15 +31,6 @@ function StampPick({ category, stamp, onCategory, onStamp }: {
 const NOT_PAYABLE = "This party owes the shop — settling a receivable isn't supported yet.";
 // Backend postConversion/recordPayment only post correctly against a pot the shop OWES (negative).
 const owed = (pots: PartyPots, c: Category) => (c === 'gold' ? pots.goldFineUg : pots.silverFineUg) < 0;
-
-function PotsNote({ pots, blocked }: { pots: PartyPots | undefined; blocked: string | null }) {
-  return (
-    <div style={{ marginBottom: 'var(--s2)' }}>
-      {pots && <PotChips goldFineUg={pots.goldFineUg} silverFineUg={pots.silverFineUg} cashPaise={pots.cashPaise} />}
-      {blocked && <div style={{ ...mute, color: 'var(--neg)', marginTop: 'var(--s1)' }}>{blocked}</div>}
-    </div>
-  );
-}
 
 /** Fine-metal rate (24K gold / 999 silver) in ₹/g as a string, or '' when none is set. */
 function marketRate(category: Category, rates: MetalRate[]): string {
@@ -87,28 +70,27 @@ export function PaymentForm({ partyId, pots, onPosted }: { partyId: number; pots
   }
 
   return (
-    <Sheet title="Record payment — shop pays the party">
-      {pay.error && <InlineAlert message={pay.error} onDismiss={pay.clearError} />}
-      <PotsNote pots={pots} blocked={blocked} />
-      <div style={row}>
-        <input className="input" aria-label="Cash paid ₹" inputMode="decimal" placeholder="cash ₹" value={cash}
-          onChange={(e) => setCash(e.target.value)} style={{ ...mono, textAlign: 'right', width: 140 }} />
-        <label style={{ ...mute, ...row }}>
+    <div className="composer">
+      <div className="ct">Record payment · shop pays the party</div>
+      {pay.error && <div className="jz-alert">{pay.error}</div>}
+      <div className="crow">
+        <input aria-label="Cash paid ₹" inputMode="decimal" placeholder="cash ₹" value={cash} onChange={(e) => setCash(e.target.value)} style={{ width: 130 }} />
+        <label>
           <input type="checkbox" checked={withMetal} onChange={(e) => setWithMetal(e.target.checked)} />
           include metal
         </label>
         {withMetal && (
           <>
             <StampPick category={category} stamp={stamp} onCategory={(c) => { setCategory(c); setStamp(''); }} onStamp={setStamp} />
-            <input className="input" aria-label="Gross grams paid" inputMode="decimal" placeholder="gross g" value={gross}
-              onChange={(e) => setGross(e.target.value)} style={{ ...mono, textAlign: 'right', width: 110 }} />
+            <input aria-label="Gross grams paid" inputMode="decimal" placeholder="gross g" value={gross} onChange={(e) => setGross(e.target.value)} style={{ width: 100 }} />
           </>
         )}
-        <button className="btn btn--primary" style={{ marginLeft: 'auto' }} disabled={!valid || pay.loading} onClick={() => void submit()}>
+        <button className="post" disabled={!valid || pay.loading} onClick={() => void submit()}>
           {pay.loading ? 'Posting…' : 'Post payment'}
         </button>
       </div>
-    </Sheet>
+      {blocked && <div className="blocked">{blocked}</div>}
+    </div>
   );
 }
 
@@ -147,34 +129,33 @@ export function ConversionForm({ partyId, pots, onPosted }: { partyId: number; p
   }
 
   return (
-    <Sheet title="Convert metal ↔ cash — market rate, editable">
-      {conv.error && <InlineAlert message={conv.error} onDismiss={conv.clearError} />}
-      {rates.error && <InlineAlert message={rates.error} onDismiss={() => void rates.reload()} />}
-      <PotsNote pots={pots} blocked={blocked} />
-      <div style={row}>
-        <button className={direction === 'metalToCash' ? 'btn btn--primary' : 'btn'} aria-pressed={direction === 'metalToCash'}
-          onClick={() => setDirection('metalToCash')}>metal → cash</button>
-        <button className={direction === 'cashToMetal' ? 'btn btn--primary' : 'btn'} aria-pressed={direction === 'cashToMetal'}
-          onClick={() => setDirection('cashToMetal')}>cash → metal</button>
+    <div className="composer">
+      <div className="ct">Convert metal ↔ cash · today's rate, editable</div>
+      {conv.error && <div className="jz-alert">{conv.error}</div>}
+      {rates.error && <div className="jz-alert">{rates.error}</div>}
+      <div className="crow">
+        <span className="dir">
+          <button className={direction === 'metalToCash' ? 'on' : ''} aria-pressed={direction === 'metalToCash'}
+            onClick={() => setDirection('metalToCash')}>metal → cash</button>
+          <button className={direction === 'cashToMetal' ? 'on' : ''} aria-pressed={direction === 'cashToMetal'}
+            onClick={() => setDirection('cashToMetal')}>cash → metal</button>
+        </span>
         <StampPick category={category} stamp={stamp}
           onCategory={(c) => { setCategory(c); setStamp(''); setRateEdit(null); }} onStamp={setStamp} />
-        <input className="input" aria-label="Gross grams" inputMode="decimal" placeholder="gross g" value={gross}
-          onChange={(e) => setGross(e.target.value)} style={{ ...mono, textAlign: 'right', width: 110 }} />
-        <span style={mute}>× fine rate ₹/g ✎</span>
-        <input className="input" aria-label="Rate ₹ per gram of fine metal" inputMode="decimal" value={rateStr}
-          onChange={(e) => setRateEdit(e.target.value)} style={{ ...mono, textAlign: 'right', width: 110 }} />
+        <input aria-label="Gross grams" inputMode="decimal" placeholder="gross g" value={gross} onChange={(e) => setGross(e.target.value)} style={{ width: 100 }} />
+        <span className="arrow">× ₹/g ✎</span>
+        <input aria-label="Rate ₹ per gram of fine metal" inputMode="decimal" value={rateStr} onChange={(e) => setRateEdit(e.target.value)} style={{ width: 100 }} />
         {rateEdit !== null && rateEdit !== market && (
-          <button className="btn" onClick={() => setRateEdit(null)}>reset to market</button>
+          <button className="dir" style={{ padding: '5px 10px', cursor: 'pointer' }} onClick={() => setRateEdit(null)}>reset</button>
         )}
-        <span style={mute}>=</span>
-        <span style={{ ...mono, fontWeight: 700 }}>
-          {valid ? `${fmtPaise(previewPaise)} · fine ${fmtFineGrams(fineUg)} g` : '—'}
-        </span>
-        <button className="btn btn--primary" style={{ marginLeft: 'auto' }} disabled={!valid || conv.loading} onClick={() => void submit()}>
+        <span className="arrow">=</span>
+        <span className="res">{valid ? `${fmtPaise(previewPaise)} · fine ${fmtFineGrams(fineUg)} g` : '—'}</span>
+        <button className="post" disabled={!valid || conv.loading} onClick={() => void submit()}>
           {conv.loading ? 'Posting…' : 'Post conversion'}
         </button>
       </div>
-      {!market && !rates.loading && <div style={{ ...mute, marginTop: 'var(--s2)' }}>No market rate set for this metal — enter the rate.</div>}
-    </Sheet>
+      {blocked && <div className="blocked">{blocked}</div>}
+      {!market && !rates.loading && <div className="blocked" style={{ color: 'var(--mut)' }}>No market rate set for this metal — enter the rate.</div>}
+    </div>
   );
 }

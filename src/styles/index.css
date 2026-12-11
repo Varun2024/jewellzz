@@ -51,8 +51,320 @@
   --ink-forest-mist: rgba(15, 42, 38, 0.86);
 
   --font-mono: 'JetBrains Mono', 'Roboto Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ─── Ledger frame ───────────────────────────────────────────────────────
+ * The stock mockups' signature: a gold-bordered, titled parchment card with a
+ * mono footer strip. Promoted here so the whole app shares one look. Built on
+ * the .ds-v2 tokens (which already carry the mockup palette), so it only
+ * renders correctly inside a .ds-v2 scope. */
+.ledger-frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 14px);
+  overflow: hidden;
+  box-shadow: var(--shadow-card, 0 10px 30px rgba(60, 45, 20, 0.08));
+}
+.ledger-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3, 12px);
+  padding: var(--s3, 12px) var(--s4, 16px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.ledger-title {
+  font-family: 'Fraunces', Georgia, serif;
+  font-style: italic;
+  font-size: var(--t-lg, 1.0625rem);
+  color: var(--text);
+}
+.ledger-head .meta {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--t-sm, 0.8125rem);
+  color: var(--text-mute);
+  letter-spacing: 0.04em;
+}
+.ledger-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s4, 16px);
+}
+.ledger-foot {
+  display: flex;
+  gap: var(--s4, 16px);
+  align-items: center;
+  padding: var(--s2, 8px) var(--s4, 16px);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--t-sm, 0.8125rem);
+  color: var(--text-mute);
+  letter-spacing: 0.02em;
+}
+.ledger-foot b { color: var(--text); font-weight: 600; }
+
+/* ─── App chrome: side rail ──────────────────────────────────────────────
+ * The sidebar + status bar, elevated into the ledger-modern language.
+ * Lives inside the Shell's .ds-v2 scope, so the tokens resolve. */
+.app-side {
+  width: 228px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+.app-brand {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 16px 17px;
+  border-bottom: 1px solid var(--border);
+}
+.app-brand__crest {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--accent-press);
+  background: linear-gradient(155deg, color-mix(in oklab, var(--gold-500) 18%, var(--surface)), var(--surface));
+  border: 1px solid color-mix(in oklab, var(--gold-500) 32%, var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, #ffffff 55%, transparent), 0 2px 5px rgba(60, 45, 20, 0.10);
+}
+.app-brand::after {
+  content: "";
+  position: absolute;
+  left: 18px; right: 18px; bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent), transparent 85%);
+  opacity: 0.55;
+}
+.app-brand .wm {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 500;
+  font-size: 20px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  line-height: 1;
+}
+.app-brand .sub {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-mute);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-nav { display: flex; flex-direction: column; gap: 3px; padding: 12px 10px; flex: 1; overflow: auto; }
+.app-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 12px 9px 13px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-mute);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+.app-nav-item .ic { display: grid; place-items: center; width: 20px; color: var(--text-faint); transition: color 120ms var(--ease-out); }
+.app-nav-item .lbl { flex: 1; }
+.app-nav-item .kb { font-family: var(--font-mono); font-size: 10px; color: var(--text-faint); opacity: 0; transition: opacity 120ms var(--ease-out); }
+.app-nav-item:hover { background: var(--surface-hi); color: var(--text); }
+.app-nav-item:hover .ic { color: var(--text-mute); }
+.app-nav-item:hover .kb { opacity: 1; }
+.app-nav-item.on { background: color-mix(in oklab, var(--gold-500) 13%, var(--surface)); color: var(--text); }
+.app-nav-item.on .ic { color: var(--accent-press); }
+.app-nav-item.on .kb { opacity: 1; color: var(--text-mute); }
+.app-nav-item.on::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 8px; bottom: 8px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 0 3px 3px 0;
+}
+.app-side-foot {
+  padding: 12px 18px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.app-side-foot .estd { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-faint); }
+.app-side-foot .ver { font-family: var(--font-mono); font-size: 11px; color: var(--text-mute); }
+
+/* ─── App chrome: status bar ─────────────────────────────────────────── */
+.app-status {
+  height: 32px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 var(--container-pad);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--text-mute);
+}
+.app-status .seg { display: inline-flex; align-items: center; gap: 7px; }
+.app-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pos); box-shadow: 0 0 0 3px color-mix(in oklab, var(--pos) 18%, transparent); }
+.app-status .dot.off { background: var(--neg); box-shadow: none; }
+.app-status .rate {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.app-status .rate .k { color: var(--text-mute); font-size: 11px; }
+.app-status .rate .v { font-family: var(--font-mono); color: var(--accent-press); font-variant-numeric: tabular-nums; }
+.app-status .rate .arrow { font-size: 9px; }
+.app-status .sep { width: 1px; height: 14px; background: var(--border); }
+.app-status .spacer { flex: 1; }
+.app-status .user { display: inline-flex; align-items: center; gap: 6px; }
+.app-status .user .nm { font-weight: 600; color: var(--text); }
+.app-status .user .role { color: var(--text-faint); }
+.app-status .logout { background: none; border: none; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
+.app-status .logout:hover { color: var(--accent-press); text-decoration: underline; }
+
+/* ─── App chrome: header ─────────────────────────────────────────────── */
+.app-head {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: 0 var(--container-pad);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.app-head__title {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 500;
+  font-size: 20px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.app-head__clock {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 3px 11px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.app-head__clock .d { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-mute); }
+.app-head__clock .t { font-family: var(--font-mono); font-size: var(--t-sm); color: var(--accent-press); font-variant-numeric: tabular-nums; }
+
+/* ─── Sale: the bill as a torn counter receipt ───────────────────────────
+ * One continuous paper slip. The two numbers that matter — Total and
+ * Balance — are each capped by the identity's gold rule. */
+.sale-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s4);
+  background: var(--surface-hi);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+.sale-receipt__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: var(--s2);
+  border-bottom: 1px dashed var(--border-strong);
+}
+.sale-receipt__kicker {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sale-receipt__total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-top: var(--s3);
+  border-top: 2px solid var(--accent);
+}
+.sale-receipt__total .lbl { font-family: var(--font-display); font-style: italic; font-size: 19px; color: var(--text); }
+.sale-receipt__total .amt { font-family: var(--font-mono); font-size: 30px; font-weight: 600; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
+.sale-receipt__sec {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-mute);
+  padding-top: var(--s2);
+  border-top: 1px dashed var(--border);
+}
+.sale-receipt__paid { padding-top: var(--s3); border-top: 2px solid var(--accent); }
+/* old-gold inputs must shrink inside their 4-up grid, never overflow the slip */
+.sale-oldgold > input,
+.sale-oldgold > select { width: 100%; min-width: 0; box-sizing: border-box; }
+.og-cap { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); padding-left: 2px; }
+
+/* ─── Settings: a calm preferences page with a sticky index rail ─────── */
+.set-page { scroll-behavior: smooth; }
+.set-nav {
+  font-size: var(--t-sm);
+  color: var(--text-mute);
+  text-decoration: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border-left: 2px solid transparent;
+  transition: background 120ms var(--ease-out), color 120ms var(--ease-out), border-color 120ms var(--ease-out);
+}
+.set-nav:hover { background: var(--surface-hi); color: var(--text); border-left-color: var(--accent); }
+
+/* ─── Sale: the entry desk — the worktop where the bill is built.
+ * Deliberately crisp and structural, a contrast to the warm receipt slip. */
+.sale-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.sale-kicker {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: var(--t-sm);
+  letter-spacing: 0.02em;
+  color: var(--text-mute);
 }
 
 /* ─── Base ───────────────────────────────────────────────────────────── */
@@ -67,6 +379,15 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+
+/* ─── Brand graphics — live motion. `view-box` keeps the transform-origin on
+ * the SVG's own coordinate centre, so rotation never walks off-centre. */
+.dial-spin { animation: jz-dial-spin 90s linear infinite; transform-box: view-box; }
+@keyframes jz-dial-spin { to { transform: rotate(360deg); } }
+.arc-sweep { animation: jz-dial-spin 6s linear infinite; transform-box: view-box; }
+/* Guilloché rose: two lattices turning opposite ways; their moiré shimmers. */
+.rosette-a { animation: jz-dial-spin 80s linear infinite; transform-box: view-box; }
+.rosette-b { animation: jz-dial-spin 80s linear infinite reverse; transform-box: view-box; }
 
 /* ─── Gem idle pulse — LogoMark's slow breath when the app has been idle */
 .gem-pulse {
@@ -177,7 +498,11 @@ body {
   .weigh-gem,
   .weighing-stage,
   .weighing-caption,
-  .pin-bead-filled {
+  .pin-bead-filled,
+  .dial-spin,
+  .arc-sweep,
+  .rosette-a,
+  .rosette-b {
     animation: none !important;
   }
 }

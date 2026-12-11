@@ -1,37 +1,36 @@
-/* Register — the Stock home. Scan box + design list (left), selected design's lots/pieces (right). */
+/* Register — the Stock home. Exact image of register.html: scan/search box +
+ * action buttons up top, framed design list (left) and the selected design's
+ * lots/pieces (right), stats strip along the foot. */
 
 import { useMemo, useState } from 'react';
+import { Plus, Tag, Check, UsersThree } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation, errText } from '@/lib/useAsync';
 import { fmtGrams, fmtFineGrams } from '@/lib/format';
-import { CategoryBadge } from '@/components/CategoryBadge';
-import { Sheet, Row, Pill, Empty, Progress, InlineAlert } from '@/components/ui';
 import type { Item } from '@shared/ipc';
 import type { OpenLot, Piece } from '@shared/inventory';
+import type { StockMode } from './useScanner';
 
 type Status = Piece['status'];
 type Balance = { bulkUg: number; pieceCount: number; pieceUg: number };
 
-// Mirrors ALLOWED_MOVES in electron/inventory.ts. sold/missing are owned by sale/audit flows,
-// damaged is terminal — so those statuses offer no move at all.
+// Mirrors ALLOWED_MOVES in electron/inventory.ts. sold/missing are owned by
+// sale/audit flows, damaged is terminal — so those offer no move.
 const MOVES: Partial<Record<Status, readonly Status[]>> = {
   in_stock: ['repair', 'damaged'],
   repair: ['in_stock'],
 };
-
 const STATUS_LABEL: Record<Status, string> = {
   in_stock: 'in stock', sold: 'sold', repair: 'repair', damaged: 'damaged', missing: 'missing',
 };
-const STATUS_TONE: Record<Status, 'default' | 'accent' | 'pos' | 'neg'> = {
-  in_stock: 'pos', sold: 'default', repair: 'accent', damaged: 'neg', missing: 'neg',
+const STATUS_PILL: Record<Status, string> = {
+  in_stock: 'in', sold: 'sold', repair: 'rep', damaged: 'dam', missing: 'miss',
 };
 const MOVE_LABEL: Record<Status, string> = {
   in_stock: 'Back to stock', repair: 'Send to repair', damaged: 'Mark damaged', sold: '', missing: '',
 };
 
 const SECONDS_PER_DAY = 86_400;
-const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const;
-const mute = { color: 'var(--text-mute)', fontSize: 'var(--t-sm)' } as const;
 
 function ageDays(purchaseDate: number): number {
   return Math.max(0, Math.floor((Date.now() / 1000 - purchaseDate) / SECONDS_PER_DAY));
@@ -39,48 +38,41 @@ function ageDays(purchaseDate: number): number {
 function fmtDate(sec: number): string {
   return new Date(sec * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
-
 function onHandLabel(it: Item): string {
-  if (it.unit === 'gms') return fmtGrams(it.onHandWtUg);
-  return `${it.onHandQty} pc`;
+  return it.unit === 'gms' ? fmtGrams(it.onHandWtUg) : `${it.onHandQty} pc`;
 }
 
-function PieceRow({ p, focused, busy, onMove }: {
-  p: Piece; focused: boolean; busy: boolean; onMove: (to: Status) => void;
-}) {
+function PieceRow({ p, busy, onMove }: { p: Piece; busy: boolean; onMove: (to: Status) => void }) {
   const moves = MOVES[p.status] ?? [];
   return (
-    <Row active={focused} style={{ ...mono, fontSize: 'var(--t-sm)', justifyContent: 'space-between', gap: 'var(--s3)' }}>
+    <div className="jz-piece">
       <span>
         {p.tagCode} · {fmtGrams(p.grossWtUg)}
-        <span style={{ color: 'var(--text-mute)' }}> · fine {fmtFineGrams(p.fineWtUg)} g{p.kind === 'pair' ? ' · pair' : ''}</span>
+        <span style={{ color: 'var(--mut)' }}> · fine {fmtFineGrams(p.fineWtUg)} g{p.kind === 'pair' ? ' · pair' : ''}</span>
       </span>
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--s2)' }}>
-        <Pill tone={STATUS_TONE[p.status]}>{STATUS_LABEL[p.status]}</Pill>
+      <span className="pc-right">
+        <span className={`pill ${STATUS_PILL[p.status]}`}>{STATUS_LABEL[p.status]}</span>
         {moves.length > 0 && (
           <select
-            className="input"
+            className="jz-move"
             aria-label={`Move ${p.tagCode}`}
             value=""
             disabled={busy}
             onChange={(e) => { if (e.target.value) onMove(e.target.value as Status); }}
-            style={{ width: 'auto', fontSize: 'var(--t-sm)' }}
           >
             <option value="">Move…</option>
             {moves.map((m) => <option key={m} value={m}>{MOVE_LABEL[m]}</option>)}
           </select>
         )}
       </span>
-    </Row>
+    </div>
   );
 }
 
-export function RegisterView() {
+export function RegisterView({ onMode }: { onMode: (m: Exclude<StockMode, 'register'>) => void }) {
   const [rev, setRev] = useState(0);
-  const [filter, setFilter] = useState('');
+  const [query, setQuery] = useState('');
   const [selId, setSelId] = useState<number | null>(null);
-  const [focusTag, setFocusTag] = useState<string | null>(null);
-  const [scan, setScan] = useState('');
   const [scanMsg, setScanMsg] = useState<string | null>(null);
 
   const items = useAsync<Item[]>(() => invoke(CH.itemsList), [rev]);
@@ -95,137 +87,140 @@ export function RegisterView() {
     () => (items.data ?? []).filter((i) => i.category === 'gold' || i.category === 'silver'),
     [items.data]);
   const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
+    const q = query.trim().toLowerCase();
     return q ? stockItems.filter((i) => `${i.name} ${i.sku} ${i.stamp ?? ''}`.toLowerCase().includes(q)) : stockItems;
-  }, [stockItems, filter]);
+  }, [stockItems, query]);
+
   const sel = stockItems.find((i) => i.id === selId) ?? null;
   const itemLots = (lots.data ?? []).filter((l) => l.itemId === selId);
   const itemPieces = pieces.data ?? [];
 
   async function onScan() {
-    const tagCode = scan.trim();
+    const tagCode = query.trim();
     if (!tagCode) return;
-    setScan('');
     try {
       const p = await invoke<Piece | null>(CH.pieceByTag, { tagCode });
       if (!p) { setScanMsg(`No piece with tag "${tagCode}".`); return; }
       setScanMsg(null);
-      setFilter('');
+      setQuery('');
       setSelId(p.itemId);
-      setFocusTag(p.tagCode);
     } catch (e) {
       setScanMsg(errText(e));
     }
   }
-
   async function onMove(pieceId: number, toStatus: Status) {
-    try {
-      await move.run({ pieceId, toStatus });
-      setRev((r) => r + 1);
-    } catch { /* surfaced via move.error */ }
+    try { await move.run({ pieceId, toStatus }); setRev((r) => r + 1); }
+    catch { /* surfaced via move.error */ }
   }
 
-  const ages = [...itemLots.map((l) => l.purchaseDate), ...itemPieces.filter((p) => p.status === 'in_stock').map((p) => p.purchaseDate)];
+  const ages = [
+    ...itemLots.map((l) => l.purchaseDate),
+    ...itemPieces.filter((p) => p.status === 'in_stock').map((p) => p.purchaseDate),
+  ];
   const oldest = ages.length ? Math.min(...ages) : null;
   const flagged = itemPieces.filter((p) => p.status === 'repair' || p.status === 'damaged' || p.status === 'missing').length;
   const bulkLeft = itemLots.reduce((s, l) => s + l.remainingWtUg, 0);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)', padding: 'var(--container-pad)' }}>
-      <div style={{ display: 'flex', gap: 'var(--s2)' }}>
-        <input
-          className="input"
-          autoFocus
-          placeholder="Scan a tag"
-          value={scan}
-          onChange={(e) => setScan(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void onScan(); } }}
-          style={{ flex: 1, borderColor: 'var(--accent)', fontSize: 'var(--t-md)', ...mono }}
-        />
-      </div>
-      {scanMsg && <InlineAlert message={scanMsg} onDismiss={() => setScanMsg(null)} />}
-      {move.error && <InlineAlert message={move.error} onDismiss={move.clearError} />}
-      {items.error && <InlineAlert message={items.error} onDismiss={() => items.reload()} />}
-
-      <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'flex-start' }}>
-        <div style={{ width: '44%' }}>
-          <Sheet title="Designs" flush>
-            <div style={{ padding: 'var(--s2) var(--s3)' }}>
-              <input className="input" placeholder="Filter designs…" value={filter}
-                onChange={(e) => setFilter(e.target.value)} />
-            </div>
-            {items.loading ? <div style={{ padding: 12 }}><Progress /></div>
-              : visible.length === 0 ? <Empty mark="case" title={filter ? 'No design matches' : 'No stock designs yet'} />
-              : visible.map((it) => (
-                <Row key={it.id} active={it.id === selId} onClick={() => { setSelId(it.id); setFocusTag(null); }}
-                  style={{ cursor: 'pointer', justifyContent: 'space-between', gap: 'var(--s3)' }}>
-                  <span>
-                    <div style={{ fontWeight: 600 }}>{it.name}</div>
-                    <div style={{ display: 'flex', gap: 'var(--s2)', alignItems: 'center', ...mute }}>
-                      <span style={mono}>{it.sku}</span>
-                      <CategoryBadge category={it.category} stamp={it.stamp} />
-                    </div>
-                  </span>
-                  <span style={mono}>{onHandLabel(it)}</span>
-                </Row>
-              ))}
-          </Sheet>
+    <div className="jz" style={{ padding: 'var(--container-pad)' }}>
+      <div className="jz-frame">
+        <div className="jz-top">
+          <div className="jz-scan">
+            <span className="jz-pulse" />
+            <input
+              autoFocus
+              placeholder="Scan a tag  —  or type to search…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void onScan(); } }}
+            />
+          </div>
+          <div className="jz-acts">
+            <button className="jz-btn" onClick={() => onMode('receive')}><Plus /><small>Receive</small></button>
+            <button className="jz-btn ghost" onClick={() => onMode('tag')}><Tag /><small>Tag</small></button>
+            <button className="jz-btn ghost" onClick={() => onMode('count')}><Check /><small>Count</small></button>
+            <button className="jz-btn ghost" onClick={() => onMode('parties')}><UsersThree /><small>Parties</small></button>
+          </div>
         </div>
 
-        <div style={{ flex: 1 }}>
-          {!sel ? (
-            <Sheet><Empty mark="case" title="Pick a design">Select one on the left, or scan a tag.</Empty></Sheet>
-          ) : (
-            <Sheet
-              title={sel.name}
-              footer={
-                <div style={{ display: 'flex', gap: 'var(--s4)', ...mute }}>
-                  <span>On hand: <b style={{ color: 'var(--text)', ...mono }}>{fmtGrams(sel.onHandWtUg)}</b></span>
-                  <span>Tagged: <b style={{ color: 'var(--text)', ...mono }}>{balance.data?.pieceCount ?? 0} pc</b></span>
-                  <span>Untagged: <b style={{ color: 'var(--text)', ...mono }}>{itemLots.length} lot{itemLots.length === 1 ? '' : 's'}</b></span>
-                  <span>Flagged: <b style={{ color: 'var(--text)', ...mono }}>{flagged}</b></span>
+        {scanMsg && <div className="jz-list-filter" style={{ color: '#b03a24' }}>{scanMsg}</div>}
+        {items.error && <div className="jz-list-filter" style={{ color: '#b03a24' }}>{items.error}</div>}
+
+        <div className="jz-body">
+          <div className="jz-list">
+            {items.loading ? <div className="jz-state">Loading designs…</div>
+              : visible.length === 0 ? <div className="jz-state">{query ? 'No design matches.' : 'No stock designs yet.'}</div>
+              : visible.map((it) => (
+                <button
+                  key={it.id}
+                  className={`jz-row${it.id === selId ? ' sel' : ''}`}
+                  onClick={() => setSelId(it.id)}
+                >
+                  <span>
+                    <span className="n">{it.name}</span>
+                    <span className="m">{it.sku} · {it.stamp ?? it.category} · {it.category}</span>
+                  </span>
+                  <span className="jz-qty">{onHandLabel(it)}</span>
+                </button>
+              ))}
+          </div>
+
+          <div className="jz-det">
+            {!sel ? (
+              <div className="jz-state">Pick a design on the left, or scan a tag.</div>
+            ) : (
+              <>
+                <h3>{sel.name}</h3>
+                <div className="sub">
+                  {sel.stamp ? `Stamp ${sel.stamp}` : sel.category}
+                  {oldest !== null && ` · oldest stock bought ${fmtDate(oldest)} · ${ageDays(oldest)} days in stock`}
                 </div>
-              }
-            >
-              <div style={{ ...mute, marginBottom: 'var(--s3)' }}>
-                {sel.stamp ? `Stamp ${sel.stamp}` : sel.category}
-                {oldest !== null && ` · oldest stock bought ${fmtDate(oldest)} · ${ageDays(oldest)} days in stock`}
-              </div>
 
-              {(lots.loading || pieces.loading) && <Progress />}
-              {pieces.error && <InlineAlert message={pieces.error} onDismiss={() => pieces.reload()} />}
-              {lots.error && <InlineAlert message={lots.error} onDismiss={() => lots.reload()} />}
+                {(lots.loading || pieces.loading) && <div className="jz-state">Loading…</div>}
+                {pieces.error && <div className="jz-state" style={{ color: '#b03a24' }}>{pieces.error}</div>}
 
-              {!lots.loading && !pieces.loading && itemLots.length === 0 && itemPieces.length === 0 && (
-                <Empty mark="case" title="No stock for this design" />
-              )}
+                {!lots.loading && !pieces.loading && itemLots.length === 0 && itemPieces.length === 0 && (
+                  <div className="jz-state">No stock for this design.</div>
+                )}
 
-              {itemLots.length > 0 && (
-                <div style={{ marginBottom: 'var(--s3)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-                    <span>Untagged lot{itemLots.length === 1 ? '' : 's'}</span>
-                    <span style={{ ...mute, ...mono }}>{fmtGrams(bulkLeft)} remaining</span>
+                {itemLots.length > 0 && (
+                  <div className="jz-lot">
+                    <div className="t">
+                      <span>Untagged lot{itemLots.length === 1 ? '' : 's'}</span>
+                      <small>{fmtGrams(bulkLeft)} remaining</small>
+                    </div>
+                    {itemLots.map((l) => (
+                      <div className="jz-piece" key={l.id}>
+                        <span>Lot #{l.id} · bought {fmtDate(l.purchaseDate)} · {ageDays(l.purchaseDate)}d · {fmtGrams(l.remainingWtUg)}</span>
+                        <span className="pc-right"><span className="pill in">bulk, ready to tag</span></span>
+                      </div>
+                    ))}
                   </div>
-                  {itemLots.map((l) => (
-                    <Row key={l.id} style={{ ...mono, fontSize: 'var(--t-sm)', justifyContent: 'space-between' }}>
-                      <span>Lot #{l.id} · bought {fmtDate(l.purchaseDate)} · {ageDays(l.purchaseDate)}d · bulk, ready to tag</span>
-                      <span>{fmtGrams(l.remainingWtUg)}</span>
-                    </Row>
-                  ))}
-                </div>
-              )}
+                )}
 
-              {itemPieces.length > 0 && (
-                <div>
-                  <div style={{ fontWeight: 600 }}>Tagged pieces ({itemPieces.length})</div>
-                  {itemPieces.map((p) => (
-                    <PieceRow key={p.id} p={p} focused={p.tagCode === focusTag} busy={move.loading}
-                      onMove={(to) => void onMove(p.id, to)} />
-                  ))}
-                </div>
-              )}
-            </Sheet>
-          )}
+                {itemPieces.length > 0 && (
+                  <div className="jz-lot">
+                    <div className="t">
+                      <span>Tagged pieces ({itemPieces.length})</span>
+                      <small>{balance.data?.pieceCount ?? itemPieces.length} pc</small>
+                    </div>
+                    {itemPieces.map((p) => (
+                      <PieceRow key={p.id} p={p} busy={move.loading} onMove={(to) => void onMove(p.id, to)} />
+                    ))}
+                  </div>
+                )}
+
+                {move.error && <div className="jz-state" style={{ color: '#b03a24' }}>{move.error}</div>}
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="jz-foot">
+          <span>On hand: <b>{sel ? fmtGrams(sel.onHandWtUg) : '—'}</b></span>
+          <span>Tagged: <b>{sel ? `${balance.data?.pieceCount ?? 0} pc` : '—'}</b></span>
+          <span>Untagged: <b>{sel ? `${itemLots.length} lot${itemLots.length === 1 ? '' : 's'}` : '—'}</b></span>
+          <span>Flagged: <b>{sel ? flagged : '—'}</b></span>
         </div>
       </div>
     </div>

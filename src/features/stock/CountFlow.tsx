@@ -7,7 +7,7 @@ import { useCallback, useRef, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtGrams } from '@/lib/format';
-import { Sheet, Row, Empty, Progress, InlineAlert, Pill } from '@/components/ui';
+import { AssaySweep } from '@/components/BrandGraphics';
 import type { Item } from '@shared/ipc';
 import type { AuditReconcileInput, AuditReconcileResult } from '@shared/inventory';
 import { useScanner } from './useScanner';
@@ -15,8 +15,6 @@ import { useScanner } from './useScanner';
 type Scope = AuditReconcileInput['scope'];
 type Reconciled = { key: string; result: AuditReconcileResult };
 
-const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const;
-const mute = { color: 'var(--text-mute)', fontSize: 'var(--t-sm)' } as const;
 const SHOW_MISSING = 12;
 
 const scopeKey = (s: Scope | null) => (!s ? '' : s.kind === 'item' ? `item:${s.itemId}` : s.kind === 'category' ? `cat:${s.category}` : 'all');
@@ -99,109 +97,111 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
   const allClear = !!fresh && scanned.length > 0 && missing.length === 0 && unexpected.length === 0;
   const lastUnexp = last && unexpected.find((u) => u.tagCode === last.tag);
 
+  const lastClass = last ? (last.dup ? ' dup' : lastUnexp ? ' unexp' : '') : '';
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)', padding: 'var(--container-pad)' }}>
-      {items.error && <InlineAlert message={items.error} onDismiss={() => void items.reload()} />}
-      {rec.error && <InlineAlert message={rec.error} onDismiss={() => void rec.reload()} />}
-      {confirm.error && <InlineAlert message={confirm.error} onDismiss={confirm.clearError} />}
+    <>
+      {items.error && <div className="jz-alert">{items.error}</div>}
+      {rec.error && <div className="jz-alert">{rec.error}</div>}
+      {confirm.error && <div className="jz-alert">{confirm.error}</div>}
 
-      <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'center' }}>
-        <select className="input" aria-label="Count scope" value={scopeValue} style={{ minWidth: 260 }}
-          onChange={(e) => pickScope(e.target.value)}>
-          <option value="">Pick a scope…</option>
-          <option value="gold">Full gold stock</option>
-          <option value="silver">Full silver stock</option>
-          <optgroup label="One design">
-            {designs.map((i) => <option key={i.id} value={`item:${i.id}`}>{i.name} ({i.sku})</option>)}
-          </optgroup>
-        </select>
-        {scope && <span style={mute}>{fresh ? `${expected} piece(s) expected` : 'counting…'}</span>}
-        <span style={{ flex: 1 }} />
-        <button className="btn" onClick={onDone}>Finish count</button>
-      </div>
-
-      {!scope ? (
-        <Sheet title="Count">
-          <Empty title="Pick what you are counting.">Full gold, full silver or one design. Then scan every piece on the shelf.</Empty>
-        </Sheet>
-      ) : (
-        <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'flex-start' }}>
-          <div style={{ flex: 1 }}>
-            <Sheet title="Scan">
-              <input className="input" autoFocus aria-label="Scan or type a tag" placeholder="Scan next piece… or type a tag, Enter"
-                value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown}
-                style={{ ...mono, width: '100%', fontSize: 'var(--t-lg)' }} />
-              <div style={{ textAlign: 'center', margin: 'var(--s4) 0 var(--s2)' }}>
-                <div style={{ ...mono, fontSize: 48, fontWeight: 800, lineHeight: 1 }}>
-                  {matched}<span style={{ ...mute, fontSize: 24 }}> / {expected}</span>
-                </div>
-                <div style={mute}>
-                  pieces found{scanned.length > matched ? ` · ${scanned.length} scanned` : ''}
-                </div>
-              </div>
-              <div style={{ height: 8, background: 'var(--border)', overflow: 'hidden' }} role="progressbar"
-                aria-valuemin={0} aria-valuemax={expected} aria-valuenow={matched}>
-                <div style={{ height: '100%', width: `${pct}%`, background: 'var(--accent)' }} />
-              </div>
-              {last && (
-                <div style={{ marginTop: 'var(--s4)', display: 'flex', gap: 'var(--s3)', alignItems: 'center' }}>
-                  <b style={mono}>{last.tag}</b>
-                  {last.dup ? <Pill>already scanned</Pill>
-                    : rec.loading || !fresh ? <span style={mute}>checking…</span>
-                    : lastUnexp ? <Pill tone="neg">not expected · {lastUnexp.status}</Pill>
-                    : <Pill tone="pos">matched</Pill>}
-                </div>
-              )}
-            </Sheet>
-          </div>
-
-          <div style={{ flex: 1 }}>
-            <Sheet title="Not yet found" flush>
-              {rec.loading && <Progress />}
-              {done && <div style={{ ...mute, padding: 'var(--s3)' }}>{done}</div>}
-              {allClear && <div style={{ padding: 'var(--s3)' }}><Empty title="All accounted for.">Every expected piece is scanned and nothing unexpected turned up.</Empty></div>}
-              {!allClear && fresh && missing.length === 0 && (
-                <div style={{ ...mute, padding: 'var(--s3)' }}>
-                  {expected === 0 ? 'No in-stock pieces in this scope.' : 'Nothing left to find.'}
-                </div>
-              )}
-              {(showAll ? missing : missing.slice(0, SHOW_MISSING)).map((p) => (
-                <Row key={p.id}>
-                  <span style={{ ...mono, flex: 1, color: 'var(--text-mute)' }}>{p.tagCode}</span>
-                  <span style={{ ...mono, ...mute }}>{p.stamp ?? ''} · {fmtGrams(p.grossWtUg, 3)}</span>
-                </Row>
-              ))}
-              {missing.length > SHOW_MISSING && !showAll && (
-                <div style={{ padding: 'var(--s2) var(--s3)' }}>
-                  <button className="btn" onClick={() => setShowAll(true)}>+ {missing.length - SHOW_MISSING} more…</button>
-                </div>
-              )}
-              {missing.length > 0 && (
-                <div style={{ padding: 'var(--s3)', display: 'flex', gap: 'var(--s3)', alignItems: 'center' }}>
-                  <button className="btn btn--primary" disabled={confirm.loading || rec.loading || scanned.length === 0} onClick={() => void markMissing()}>
-                    {confirm.loading ? 'Marking…' : `Mark ${missing.length} as missing…`}
-                  </button>
-                  <span style={mute}>{scanned.length === 0 ? 'scan pieces first' : 'asks you to confirm first'}</span>
-                </div>
-              )}
-            </Sheet>
-
-            {unexpected.length > 0 && (
-              <div style={{ marginTop: 'var(--s3)' }}>
-                <Sheet title="Unexpected — scanned but not in stock" flush>
-                  {unexpected.map((u) => (
-                    <Row key={u.tagCode}>
-                      <span style={{ ...mono, flex: 1 }}>{u.tagCode}</span>
-                      <Pill tone="neg">{u.status === 'unknown' ? 'unknown tag' : u.status}</Pill>
-                    </Row>
-                  ))}
-                  <div style={{ ...mute, padding: 'var(--s3)' }}>Flagged for review only — their status is not changed.</div>
-                </Sheet>
-              </div>
-            )}
-          </div>
+      <div className="cz-frame">
+        <div className="cz-head">
+          <select aria-label="Count scope" value={scopeValue} onChange={(e) => pickScope(e.target.value)}>
+            <option value="">Pick a scope…</option>
+            <option value="gold">Full gold stock</option>
+            <option value="silver">Full silver stock</option>
+            <optgroup label="One design">
+              {designs.map((i) => <option key={i.id} value={`item:${i.id}`}>{i.name} ({i.sku})</option>)}
+            </optgroup>
+          </select>
+          <div className="spacer" />
+          {scope && <span className="meta">{fresh ? `${expected} piece(s) expected` : 'counting…'}</span>}
         </div>
-      )}
-    </div>
+
+        {!scope ? (
+          <div className="jz-state" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+            <AssaySweep size={96} />
+            <span>Pick what you are counting — full gold, full silver or one design. Then scan every piece on the shelf.</span>
+          </div>
+        ) : (
+          <>
+            <div className="cz-body">
+              <div className="scan-col">
+                <div className="scanbox">
+                  <span className="cz-pulse" />
+                  <input autoFocus aria-label="Scan or type a tag" placeholder="Scan next piece…"
+                    value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
+                </div>
+                <div className="ring">
+                  <div className="num">{matched}<span> / {expected}</span></div>
+                  <div className="cap">pieces found{scanned.length > matched ? ` · ${scanned.length} scanned` : ''}</div>
+                  <div className="cbar" role="progressbar" aria-valuemin={0} aria-valuemax={expected} aria-valuenow={matched}>
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+                {last && (
+                  <div className={`last${lastClass}`}>
+                    <span className="tick">{last.dup ? '•' : lastUnexp ? '!' : '✓'}</span>
+                    <div>
+                      <div className="tc">{last.tag}</div>
+                      <div className="st">
+                        {last.dup ? 'already scanned'
+                          : rec.loading || !fresh ? 'checking…'
+                          : lastUnexp ? `not expected · ${lastUnexp.status}`
+                          : 'matched'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="list-col">
+                <div className="grp">
+                  <div className="gh miss"><span>Not yet found — will be marked missing</span><span>{missing.length}</span></div>
+                  {allClear && <div className="jz-state" style={{ padding: 20 }}>All accounted for.</div>}
+                  {!allClear && fresh && missing.length === 0 && (
+                    <div style={{ color: 'var(--mut)', fontSize: 13 }}>{expected === 0 ? 'No in-stock pieces in this scope.' : 'Nothing left to find.'}</div>
+                  )}
+                  {(showAll ? missing : missing.slice(0, SHOW_MISSING)).map((p) => (
+                    <div className="cit pending" key={p.id}>
+                      <span>{p.tagCode}</span><span>{p.stamp ?? ''} · {fmtGrams(p.grossWtUg, 3)}</span>
+                    </div>
+                  ))}
+                  {missing.length > SHOW_MISSING && !showAll && (
+                    <button className="pull" onClick={() => setShowAll(true)}>+ {missing.length - SHOW_MISSING} more…</button>
+                  )}
+                  {done && <div style={{ color: 'var(--mut)', fontSize: 13, marginTop: 8 }}>{done}</div>}
+                </div>
+
+                {unexpected.length > 0 && (
+                  <div className="grp">
+                    <div className="gh"><span>Unexpected — scanned but not in-stock</span><span>{unexpected.length}</span></div>
+                    {unexpected.map((u) => (
+                      <div className="cit unexp" key={u.tagCode}>
+                        <span>{u.tagCode}</span>
+                        <span className={`tag2 ${u.status === 'sold' ? 'sold' : u.status === 'repair' ? 'rep' : 'neg'}`}>
+                          {u.status === 'unknown' ? 'unknown tag' : `was ${u.status}`}
+                        </span>
+                      </div>
+                    ))}
+                    <div style={{ color: 'var(--mut)', fontSize: 12, marginTop: 4 }}>Flagged for review only — status is not changed.</div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="cta">
+              <button className="warnbtn" disabled={confirm.loading || rec.loading || scanned.length === 0 || missing.length === 0}
+                onClick={() => void markMissing()}>
+                {confirm.loading ? 'Marking…' : `Mark ${missing.length} as missing…`}
+              </button>
+              <button className="go" onClick={onDone}>Finish count</button>
+              <span className="note">{scanned.length === 0 ? 'scan pieces first' : 'marking missing asks you to confirm first'}</span>
+            </div>
+          </>
+        )}
+      </div>
+    </>
   );
 }

@@ -1,18 +1,42 @@
-/* Login — reworked. The forest-green cover is gone. Sign-in now lives on the
- * same parchment surface as the rest of the app, so opening the counter feels
- * like opening a drawer, not switching into a dark mood. Brand lockup is
- * amplified; the sign-in flow sits below it as a single tall column.
+/* Login — elevated split "vault" screen.
+ *
+ * Left: a burnished forest-ink showcase panel (brand, the HallmarkDial hero,
+ *   a cursor-following spotlight, a slow gold shimmer).
+ * Right: parchment sign-in — hover-lift user cards, a segmented PIN display,
+ *   and a tactile numeric keypad. Physical keyboard still drives everything.
+ *
+ * The auth flow (list users → pick → PIN → login) is unchanged; only the
+ * presentation and the keypad affordance are new.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { LogoMark, Wordmark } from '@/components/Logo';
-import { UserCircle } from '@phosphor-icons/react';
-import { Button, Pill, Progress } from '@/components/ui';
+import { LogoMark } from '@/components/Logo';
+import { HallmarkDial } from '@/components/BrandGraphics';
+import { tick, stamp } from '@/lib/sound';
+import { UserCircle, CaretRight, ArrowLeft, Backspace, Check } from '@phosphor-icons/react';
+import { Progress } from '@/components/ui';
+import './login.css';
 
 type UserRow = { id: number; name: string; role: 'owner' | 'counter' };
 type CurrentUser = { id: number; name: string; role: 'owner' | 'counter' };
+
+const MIN_PIN = 4;
+const MAX_PIN = 8;
+
+const QUOTES = [
+  'Weighed true, noted once.',
+  'Every gram accounted, every bill sealed.',
+  'The ledger keeps what memory forgets.',
+] as const;
+
+function greeting(h: number): string {
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  if (h < 21) return 'Good evening';
+  return 'Working late';
+}
 
 export function LoginScreen({ onLoggedIn }: { onLoggedIn: (u: CurrentUser) => void }) {
   const users = useAsync<UserRow[]>(() => invoke(CH.authListUsers));
@@ -22,208 +46,158 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (u: CurrentUser) => vo
     (p) => invoke(CH.authLogin, p),
   );
 
-  useEffect(() => {
-    if (pickedId) setTimeout(() => document.getElementById('pin-input')?.focus(), 30);
-  }, [pickedId]);
+  const artRef = useRef<HTMLDivElement>(null);
+  const quote = useMemo(() => QUOTES[Math.floor(Math.random() * QUOTES.length)], []);
+  const hello = useMemo(() => greeting(new Date().getHours()), []);
+  const picked = (users.data ?? []).find((u) => u.id === pickedId) ?? null;
 
-  async function submit(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!pickedId || pin.length < 4) return;
+  const back = useCallback(() => { setPickedId(null); setPin(''); login.clearError(); }, [login]);
+
+  const submit = useCallback(async () => {
+    if (!pickedId || pin.length < MIN_PIN || login.loading) return;
     try {
       const u = await login.run({ userId: pickedId, pin });
+      stamp();
       onLoggedIn(u);
-    } catch { /* surfaced */ }
+    } catch { /* surfaced via login.error */ }
+  }, [pickedId, pin, login, onLoggedIn]);
+
+  const pressDigit = useCallback((d: string) => {
+    setPin((p) => (p.length >= MAX_PIN ? p : p + d));
+    tick();
+  }, []);
+  const pressBack = useCallback(() => setPin((p) => p.slice(0, -1)), []);
+
+  // Physical keyboard drives the PIN step too — digits, backspace, enter, escape.
+  useEffect(() => {
+    if (!pickedId) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key >= '0' && e.key <= '9') { e.preventDefault(); pressDigit(e.key); }
+      else if (e.key === 'Backspace') { e.preventDefault(); pressBack(); }
+      else if (e.key === 'Enter') { e.preventDefault(); void submit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); back(); }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pickedId, pressDigit, pressBack, submit, back]);
+
+  function onArtMove(e: React.MouseEvent<HTMLDivElement>) {
+    const el = artRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--mx', `${((e.clientX - r.left) / r.width) * 100}%`);
+    el.style.setProperty('--my', `${((e.clientY - r.top) / r.height) * 100}%`);
   }
 
-  const picked = (users.data ?? []).find((u) => u.id === pickedId);
+  const boxCount = Math.min(MAX_PIN, Math.max(MIN_PIN, pin.length + 1));
+  const canSubmit = pin.length >= MIN_PIN && !login.loading;
 
   return (
-    <div
-      className="ds-v2"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        height: '100%',
-        background: 'var(--bg)',
-        /* subtle vignette on the parchment — warms the centre, falls off at the edges */
-        backgroundImage:
-          'radial-gradient(ellipse at 50% 40%, var(--paper-50) 0%, var(--bg) 70%)',
-      }}
-    >
-      <div
-        style={{
-          width: 420,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 'var(--s4)',
-          padding: 'var(--s7) var(--s5)',
-        }}
-      >
-        {/* Brand lockup — large, centred. The gem boots once as the screen enters. */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--s2)' }}>
-          <LogoMark size={64} boot />
-          <Wordmark size={32} />
-          {/* a short gold hairline — the identity's one accent, used sparingly */}
-          <div
-            aria-hidden
-            style={{
-              width: 48,
-              height: 1,
-              background: 'var(--accent)',
-              marginTop: 'var(--s2)',
-            }}
-          />
-          <div style={{
-            fontSize: 'var(--t-xs)',
-            color: 'var(--text-mute)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.16em',
-            marginTop: 2,
-          }}>
-            Demo Jewellers · sign in
+    <div className="ds-v2 lg-root">
+      {/* ───────── Showcase panel ───────── */}
+      <div className="lg-art" ref={artRef} onMouseMove={onArtMove}>
+        <div className="lg-spot" aria-hidden />
+        <div className="lg-grain" aria-hidden />
+
+        <div className="lg-brand">
+          <div className="lg-lockup">
+            <LogoMark size={40} variant="reverse" boot />
+            <span className="lg-wordmark">jewelzz</span>
           </div>
+          <div className="lg-rule" aria-hidden />
+          <div className="lg-kicker">Demo Jewellers</div>
         </div>
 
-        {users.error && <InlineAlert message={users.error} onDismiss={() => users.reload()} />}
-        {users.loading && <div style={{ width: '100%' }}><Progress /></div>}
+        <HallmarkDial size={260} className="lg-hero" />
 
-        {/* ─── user pick */}
-        {!pickedId && (users.data ?? []).length > 0 && (
-          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
-            <SectionLabel>Pick user</SectionLabel>
-            {(users.data ?? []).map((u) => (
-              <button
-                key={u.id}
-                onClick={() => setPickedId(u.id)}
-                className="row"
-                style={{
-                  cursor: 'pointer',
-                  padding: 'var(--s3) var(--s3) var(--s3) var(--s4)',
-                  minHeight: 54,
-                  gap: 'var(--s3)',
-                  background: 'var(--surface)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-1)',
-                  textAlign: 'left',
-                  color: 'var(--text)',
-                }}
-              >
-                <UserCircle
-                  size={28}
-                  weight={u.role === 'owner' ? 'fill' : 'regular'}
-                  color={u.role === 'owner' ? 'var(--accent-press)' : 'var(--text-mute)'}
-                />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 500 }}>{u.name}</div>
-                </div>
-                <Pill tone={u.role === 'owner' ? 'accent' : 'default'}>{u.role}</Pill>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* ─── PIN entry */}
-        {pickedId && (
-          <form onSubmit={submit} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-            <SectionLabel>Enter PIN</SectionLabel>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--s2)' }}>
-              <b>{picked?.name}</b>
-              {picked && <Pill tone={picked.role === 'owner' ? 'accent' : 'default'}>{picked.role}</Pill>}
-            </div>
-
-            <input
-              id="pin-input"
-              type="password"
-              inputMode="numeric"
-              pattern="\d*"
-              autoComplete="off"
-              className="input input--num"
-              style={{
-                width: '100%',
-                height: 48,
-                fontSize: 24,
-                textAlign: 'center',
-                letterSpacing: '0.4em',
-              }}
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
-              maxLength={8}
-              placeholder="••••"
-            />
-
-            {/* The signature PIN beads — kept from v1, each digit lands as a bead. */}
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--s3)', padding: 'var(--s1) 0' }}>
-              {Array.from({ length: Math.max(4, pin.length) }).map((_, i) => {
-                const filled = i < pin.length;
-                return (
-                  <span
-                    key={i}
-                    aria-hidden
-                    className={filled ? 'pin-bead pin-bead-filled' : 'pin-bead'}
-                  />
-                );
-              })}
-            </div>
-
-            {login.error && <InlineAlert message={login.error} onDismiss={login.clearError} />}
-
-            <div style={{ display: 'flex', gap: 'var(--s2)' }}>
-              <Button
-                variant="primary"
-                type="submit"
-                disabled={login.loading || pin.length < 4}
-                style={{ flex: 1, height: 44, fontSize: 'var(--t-md)' }}
-              >
-                {login.loading ? 'Signing in…' : 'Sign in'}
-              </Button>
-              <Button
-                type="button"
-                onClick={() => { setPickedId(null); setPin(''); login.clearError(); }}
-                style={{ height: 44 }}
-              >
-                Back
-              </Button>
-            </div>
-
-            <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', textAlign: 'center' }}>
-              Owner default PIN is <span style={{ fontFamily: 'var(--font-mono)' }}>1234</span> — change it in Settings.
-            </div>
-          </form>
-        )}
-
-        {/* small footer — the kind of thing a leather-bound book has stamped at the bottom */}
-        <div style={{
-          marginTop: 'var(--s3)',
-          fontSize: 10,
-          color: 'var(--text-faint)',
-          textTransform: 'uppercase',
-          letterSpacing: '0.2em',
-        }}>
-          Est. 2026 · offline
+        <div className="lg-tagline">
+          <div className="lg-quote">{quote}</div>
+          <div className="lg-stamp">Est. 2026 · Offline ledger</div>
         </div>
       </div>
-    </div>
-  );
-}
 
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div style={{
-      fontSize: 'var(--t-sm)',
-      color: 'var(--text-mute)',
-      textTransform: 'uppercase',
-      letterSpacing: '0.08em',
-    }}>{children}</div>
-  );
-}
+      {/* ───────── Sign-in panel ───────── */}
+      <div className="lg-form">
+        <div className="lg-card">
+          {users.loading && <Progress />}
+          {users.error && (
+            <div className="lg-alert">
+              <span>{users.error}</span>
+              <button onClick={() => users.reload()} aria-label="retry">↻</button>
+            </div>
+          )}
 
-function InlineAlert({ message, onDismiss }: { message: string; onDismiss?: () => void }) {
-  return (
-    <div className="alert" style={{ width: '100%' }}>
-      <span style={{ whiteSpace: 'pre-wrap' }}>{message}</span>
-      {onDismiss && <button className="alert__dismiss" onClick={onDismiss} aria-label="dismiss">×</button>}
+          {!pickedId ? (
+            <>
+              <div className="lg-greet">
+                <h1>{hello}</h1>
+                <p>Pick your name to open the counter.</p>
+              </div>
+              <div>
+                <div className="lg-section">Counter staff</div>
+                <div className="lg-users">
+                  {(users.data ?? []).map((u) => (
+                    <button
+                      key={u.id}
+                      className={`lg-user${u.role === 'owner' ? ' owner' : ''}`}
+                      onClick={() => { setPickedId(u.id); tick(); }}
+                    >
+                      <span className="av">
+                        <UserCircle size={24} weight={u.role === 'owner' ? 'fill' : 'regular'} />
+                      </span>
+                      <span className="nm">{u.name}</span>
+                      <span className="pill" style={{ textTransform: 'capitalize' }}>{u.role}</span>
+                      <CaretRight className="chev" size={18} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="lg-pin">
+              <button className="lg-back" onClick={back}><ArrowLeft size={15} /> All staff</button>
+
+              <div className="lg-who">
+                <UserCircle size={34} weight={picked?.role === 'owner' ? 'fill' : 'regular'} color="var(--accent-press)" />
+                <span className="nm">{picked?.name}</span>
+                <span className="pill" style={{ textTransform: 'capitalize' }}>{picked?.role}</span>
+              </div>
+
+              <div className="lg-dots" role="img" aria-label={`${pin.length} of up to ${MAX_PIN} digits entered`}>
+                {Array.from({ length: boxCount }).map((_, i) => (
+                  <span key={i} className={`lg-box${i < pin.length ? ' on' : ''}`}>
+                    {i < pin.length && <span className="bead" />}
+                  </span>
+                ))}
+              </div>
+
+              {login.error && (
+                <div className="lg-alert">
+                  <span>{login.error}</span>
+                  <button onClick={login.clearError} aria-label="dismiss">×</button>
+                </div>
+              )}
+
+              <div className="lg-pad">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                  <button key={d} className="lg-key" onClick={() => pressDigit(d)}>{d}</button>
+                ))}
+                <button className="lg-key util" onClick={pressBack} disabled={pin.length === 0} aria-label="backspace">
+                  <Backspace size={20} />
+                </button>
+                <button className="lg-key" onClick={() => pressDigit('0')}>0</button>
+                <button className="lg-key go" onClick={() => void submit()} disabled={!canSubmit} aria-label="sign in">
+                  {login.loading ? '…' : <Check size={22} weight="bold" />}
+                </button>
+              </div>
+
+              <div className="lg-hint">
+                Owner default PIN is <b>1234</b> — change it in Settings.
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -5,12 +5,10 @@ import { useMemo, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtFineGrams, fmtPaise, gramsToUg, rupeesToPaise } from '@/lib/format';
-import { Sheet, Progress, InlineAlert } from '@/components/ui';
 import { fineWeightUg, stampsFor } from '@shared/purity';
 import type { Item, Party, MetalRate } from '@shared/ipc';
 import type { PartyPots } from '@shared/party-ledger';
 import type { ReceiveInput } from '@shared/receive';
-import { PotChips } from './PotChips';
 import { ReceiveLineRow, isMetal, type LineDraft } from './ReceiveLineRow';
 
 type Method = ReceiveInput['settlement']['method'];
@@ -22,9 +20,18 @@ const METHODS: { id: Method; label: string }[] = [
 ];
 interface GivenDraft { key: number; category: 'gold' | 'silver'; stamp: string; gross: string }
 
-const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const;
-const mute = { color: 'var(--text-mute)', fontSize: 'var(--t-sm)' } as const;
-const label = { ...mute, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 'var(--s2)' } as const;
+/** Balance chips in the mockup style: negative pot = the shop owes the party. */
+function BalChips({ goldFineUg, silverFineUg, cashPaise }: { goldFineUg: number; silverFineUg: number; cashPaise: number }) {
+  const g = (ug: number) => (ug < 0 ? 'owe ' : ug > 0 ? 'has ' : '');
+  const c = cashPaise < 0 ? 'owe ' : cashPaise > 0 ? 'has ' : '';
+  return (
+    <div className="rz-bal">
+      <span className="chip au"><span className="k">gold (fine)</span> {g(goldFineUg)}<b>{fmtFineGrams(Math.abs(goldFineUg))} g</b></span>
+      <span className="chip ag"><span className="k">silver (fine)</span> {g(silverFineUg)}<b>{fmtFineGrams(Math.abs(silverFineUg))} g</b></span>
+      <span className="chip"><span className="k">cash</span> {c}<b>{fmtPaise(Math.abs(cashPaise))}</b></span>
+    </div>
+  );
+}
 
 const toUg = (s: string) => (s.trim() === '' ? 0 : gramsToUg(Number(s)));
 const toPaise = (s: string) => (s.trim() === '' ? 0 : rupeesToPaise(Number(s)));
@@ -155,51 +162,43 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
     } catch { /* surfaced via post.error */ }
   }
 
-  const loading = parties.loading || items.loading || rates.loading;
   const loadErr = parties.error ?? items.error ?? rates.error;
-  const th = { textAlign: 'right', ...mute, fontWeight: 500, padding: 'var(--s2)' } as const;
+  const oweText = (ug: number) => `${ug < 0 ? 'owe ' : ug > 0 ? 'has ' : ''}${fmtFineGrams(Math.abs(ug))} g`;
+  const oweCash = (p: number) => `${p < 0 ? 'owe ' : p > 0 ? 'has ' : ''}${fmtPaise(Math.abs(p))}`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)', padding: 'var(--container-pad)' }}>
-      {loading && <Progress />}
-      {loadErr && <InlineAlert message={loadErr} onDismiss={() => { void parties.reload(); void items.reload(); void rates.reload(); }} />}
-      {post.error && <InlineAlert message={post.error} onDismiss={post.clearError} />}
+    <>
+      {loadErr && <div className="jz-alert">{loadErr}</div>}
+      {pots.error && <div className="jz-alert">{pots.error}</div>}
+      {post.error && <div className="jz-alert">{post.error}</div>}
 
-      <Sheet title="Receive — new bill">
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--s4)', alignItems: 'flex-end' }}>
-          <div>
-            <div style={label}>Party</div>
-            <select className="input" aria-label="Party" value={partyId ?? ''} style={{ minWidth: 220 }}
+      <div className="rz-frame">
+        <div className="rz-head">
+          <div className="rz-party">
+            <select aria-label="Party" value={partyId ?? ''}
               onChange={(e) => setPartyId(e.target.value ? Number(e.target.value) : null)}>
               <option value="">Pick supplier…</option>
               {suppliers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
-            <div style={{ marginTop: 'var(--s2)', minHeight: 26 }}>
-              {pots.loading && partyId ? <Progress /> : pots.data
-                ? <PotChips goldFineUg={pots.data.goldFineUg} silverFineUg={pots.data.silverFineUg} cashPaise={pots.data.cashPaise} />
-                : null}
-            </div>
-            {pots.error && <InlineAlert message={pots.error} onDismiss={() => void pots.reload()} />}
+            {pots.loading && partyId ? <div className="rz-bal"><span className="chip"><span className="k">loading…</span></span></div>
+              : pots.data ? <BalChips goldFineUg={pots.data.goldFineUg} silverFineUg={pots.data.silverFineUg} cashPaise={pots.data.cashPaise} />
+              : null}
           </div>
-          <div style={{ flex: 1 }} />
-          <label><div style={label}>Date</div>
-            <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={mono} /></label>
-          <label><div style={label}>Bill / challan</div>
-            <input className="input" value={billNo} maxLength={40} onChange={(e) => setBillNo(e.target.value)} style={mono} /></label>
-          <div><div style={label}>Tax</div>
-            <div style={{ display: 'flex', gap: 'var(--s1)' }}>
-              <button className={gst ? 'btn' : 'btn btn--primary'} aria-pressed={!gst} onClick={() => setGst(false)}>Non-GST</button>
-              <button className={gst ? 'btn btn--primary' : 'btn'} aria-pressed={gst} onClick={() => setGst(true)}>GST</button>
-            </div></div>
+          <div className="spacer" />
+          <label className="rz-fld">date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+          <label className="rz-fld">bill / challan<input value={billNo} maxLength={40} onChange={(e) => setBillNo(e.target.value)} /></label>
+          <div className="rz-fld">tax
+            <div className="rz-toggle">
+              <button className={gst ? '' : 'on'} aria-pressed={!gst} onClick={() => setGst(false)}>Non-GST</button>
+              <button className={gst ? 'on' : ''} aria-pressed={gst} onClick={() => setGst(true)}>GST</button>
+            </div>
+          </div>
         </div>
-      </Sheet>
 
-      <Sheet title="Items" flush>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <table className="lines">
           <thead><tr>
-            <th style={{ ...th, textAlign: 'left' }}>Design</th><th style={th}>Stamp</th><th style={th}>Gross g</th>
-            <th style={th}>Less g</th><th style={th}>Net → fine</th><th style={th}>Labour + wastage ₹</th>
-            <th style={th}>Bhav ₹/g (fine)</th><th />
+            <th>item</th><th>stamp</th><th>gross</th><th>less</th><th>net</th>
+            <th>labour + wastage ₹</th><th>bhav ₹/g (fine)</th><th />
           </tr></thead>
           <tbody>
             {lines.map((l) => (
@@ -211,77 +210,86 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
             ))}
           </tbody>
         </table>
-        <div style={{ padding: 'var(--s3)' }}>
-          <button className="btn" onClick={() => setLines((ls) => [...ls, emptyLine(nextKey())])}>＋ Add item line</button>
-        </div>
-      </Sheet>
+        <button className="addline" onClick={() => setLines((ls) => [...ls, emptyLine(nextKey())])}>＋ add item line</button>
 
-      <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'flex-start' }}>
-        <div style={{ flex: 1.2 }}>
-          <Sheet title="How is this settled?">
-            <div style={{ display: 'flex', gap: 'var(--s2)', flexWrap: 'wrap', marginBottom: 'var(--s3)' }}>
+        <div className="rz-settle">
+          <div className="settle-l">
+            <div className="lbl">How is this settled?</div>
+            <div className="pay-tabs">
               {METHODS.map((m) => (
-                <button key={m.id} className={method === m.id ? 'btn btn--primary' : 'btn'} aria-pressed={method === m.id}
+                <button key={m.id} className={`pay${method === m.id ? ' on' : ''}`} aria-pressed={method === m.id}
                   onClick={() => setMethod(m.id)}>{m.label}</button>
               ))}
             </div>
             {method === 'metal' && (
-              <div>
-                <div style={label}>Metal given to the party</div>
+              <>
+                <div className="lbl">Metal given to the party</div>
                 {given.map((g) => (
-                  <div key={g.key} style={{ display: 'flex', gap: 'var(--s2)', marginBottom: 'var(--s2)' }}>
-                    <select className="input" aria-label="Metal" value={g.category} style={{ width: 'auto' }}
+                  <div key={g.key} className="given-row">
+                    <select aria-label="Metal" value={g.category}
                       onChange={(e) => { const c = e.target.value as 'gold' | 'silver'; patchGiven(g.key, { category: c, stamp: '' }); }}>
                       <option value="gold">gold</option><option value="silver">silver</option>
                     </select>
-                    <select className="input" aria-label="Stamp" value={g.stamp} style={{ width: 90 }} onChange={(e) => patchGiven(g.key, { stamp: e.target.value })}>
+                    <select aria-label="Stamp" value={g.stamp} onChange={(e) => patchGiven(g.key, { stamp: e.target.value })}>
                       <option value="">stamp</option>
                       {stampsFor(g.category).map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>
-                    <input className="input" aria-label="Gross grams given" inputMode="decimal" placeholder="gross g" value={g.gross}
-                      onChange={(e) => patchGiven(g.key, { gross: e.target.value })} style={{ ...mono, textAlign: 'right', width: 110 }} />
-                    <button className="btn" aria-label="Remove" onClick={() => setGiven((gs) => gs.filter((x) => x.key !== g.key))}>×</button>
+                    <input aria-label="Gross grams given" inputMode="decimal" placeholder="gross g" value={g.gross}
+                      onChange={(e) => patchGiven(g.key, { gross: e.target.value })} style={{ width: 110 }} />
+                    <button className="icbtn" aria-label="Remove" onClick={() => setGiven((gs) => gs.filter((x) => x.key !== g.key))}>×</button>
                   </div>
                 ))}
-                <button className="btn" onClick={() => setGiven((gs) => [...gs, { key: nextKey(), category: 'gold', stamp: '', gross: '' }])}>＋ Add metal given</button>
-              </div>
+                <button className="pull" onClick={() => setGiven((gs) => [...gs, { key: nextKey(), category: 'gold', stamp: '', gross: '' }])}>＋ add metal given</button>
+                <div className="lbl" style={{ marginTop: 14 }}>Conversion — fine metal</div>
+                <div className="conv">
+                  <div className="r"><span className="k">Fine on bill (Au / Ag)</span><span>{fmtFineGrams(totals.gold)} / {fmtFineGrams(totals.silver)} g</span></div>
+                  <div className="r"><span className="k">Metal given (fine Au / Ag)</span><span>{fmtFineGrams(totals.givenGold)} / {fmtFineGrams(totals.givenSilver)} g</span></div>
+                  <div className="r" style={{ fontWeight: 700 }}><span className="k">Net to party (fine gold)</span><span>{fmtFineGrams(totals.gold - totals.givenGold)} g</span></div>
+                </div>
+              </>
             )}
             {(method === 'cash' || method === 'bank') && (
-              <label><div style={label}>{method === 'cash' ? 'Cash paid ₹' : 'Paid by bank / UPI ₹'}</div>
-                <input className="input" inputMode="decimal" value={cashPaid} onChange={(e) => setCashPaid(e.target.value)}
-                  style={{ ...mono, textAlign: 'right', width: 160 }} /></label>
+              <label className="rz-fld">{method === 'cash' ? 'Cash paid ₹' : 'Paid by bank / UPI ₹'}
+                <input inputMode="decimal" value={cashPaid} onChange={(e) => setCashPaid(e.target.value)} style={{ width: 160 }} />
+              </label>
             )}
-            {method === 'owing' && <div style={mute}>Nothing paid now — the full bill stays owing.</div>}
-          </Sheet>
-        </div>
+            {method === 'owing' && <div style={{ color: 'var(--mut)', fontSize: 13 }}>Nothing paid now — the full bill stays owing.</div>}
+          </div>
 
-        <div style={{ flex: 1 }}>
-          <Sheet title="Bill totals — per metal">
-            <div style={{ ...mono, display: 'grid', gridTemplateColumns: '1fr auto', rowGap: 'var(--s2)' }}>
-              <span style={mute}>Fine gold</span><span>{fmtFineGrams(totals.gold)} g</span>
-              <span style={mute}>Fine silver</span><span>{fmtFineGrams(totals.silver)} g</span>
-              <span style={mute}>Cash (labour, wastage)</span><span>{fmtPaise(totals.making)}</span>
-              {method === 'metal' && <><span style={mute}>Metal given (fine Au / Ag)</span>
-                <span>{fmtFineGrams(totals.givenGold)} / {fmtFineGrams(totals.givenSilver)} g</span></>}
-              {(method === 'cash' || method === 'bank') && <><span style={mute}>Paid now</span><span>{fmtPaise(totals.cash)}</span></>}
+          <div className="settle-r">
+            <div className="lbl">Bill totals — per metal</div>
+            <div className="tot">
+              <div className="r"><span className="k">Fine gold</span><span>{fmtFineGrams(totals.gold)} g</span></div>
+              <div className="r"><span className="k">Fine silver</span><span>{fmtFineGrams(totals.silver)} g</span></div>
+              <div className="r"><span className="k">Cash (labour, wastage)</span><span>{fmtPaise(totals.making)}</span></div>
+              {(method === 'cash' || method === 'bank') && <div className="r"><span className="k">Paid now</span><span>{fmtPaise(totals.cash)}</span></div>}
+              <div className="r big"><span className="k">Total</span><span>{fmtFineGrams(totals.gold)} g Au<br />+ {fmtPaise(totals.making)}</span></div>
             </div>
-            <label style={{ ...mute, display: 'flex', gap: 'var(--s2)', alignItems: 'center', margin: 'var(--s3) 0' }}>
+            <label className="rz-check">
               <input type="checkbox" checked={includeMetal} disabled={metalLocked} onChange={(e) => setIncludeMetal(e.target.checked)} />
-              include metal in this transaction{metalLocked ? ' (metal is tracked on this bill)' : ''}
+              include metal in this transaction{metalLocked ? ' (tracked on this bill)' : ''}
             </label>
-            <div style={label}>Balance after</div>
-            {after ? <PotChips {...after} /> : <span style={mute}>Pick a party to preview.</span>}
-          </Sheet>
+            <div className="after">
+              <div className="t">Balance after</div>
+              {after ? (
+                <div className="bal">
+                  <span className="chip au"><span className="k">gold (fine)</span> <b>{oweText(after.goldFineUg)}</b></span>
+                  <span className="chip ag"><span className="k">silver (fine)</span> <b>{oweText(after.silverFineUg)}</b></span>
+                  <span className="chip"><span className="k">cash</span> <b>{oweCash(after.cashPaise)}</b></span>
+                </div>
+              ) : <span style={{ color: 'var(--mut)', fontSize: 13 }}>Pick a party to preview.</span>}
+            </div>
+          </div>
+        </div>
+
+        <div className="cta">
+          <button className="go" disabled={!!err || post.loading} onClick={() => void submit()}>
+            {post.loading ? 'Posting…' : 'Post to stock + party ledger'}
+          </button>
+          <button className="sec" onClick={onDone}>Cancel</button>
+          {err && <span className="note">{err}</span>}
         </div>
       </div>
-
-      <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'center' }}>
-        <button className="btn btn--primary" disabled={!!err || post.loading} onClick={() => void submit()}>
-          {post.loading ? 'Posting…' : 'Post to stock + party ledger'}
-        </button>
-        <button className="btn" onClick={onDone}>Cancel</button>
-        {err && <span style={mute}>{err}</span>}
-      </div>
-    </div>
+    </>
   );
 }

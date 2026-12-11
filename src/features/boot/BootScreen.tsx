@@ -4,7 +4,8 @@
  * LoginScreen so the transition is a crossfade, not a mood switch.
  */
 
-import { LogoMark, Wordmark } from '@/components/Logo';
+import { Wordmark } from '@/components/Logo';
+import { HallmarkDial } from '@/components/BrandGraphics';
 import { Progress } from '@/components/ui';
 import { loading as pickPhrase } from '@/lib/phrases';
 import { useMemo } from 'react';
@@ -34,9 +35,11 @@ export function BootScreen() {
           animation: 'ds-screen-enter 320ms var(--ease-out, cubic-bezier(0.20, 0, 0, 1))',
         }}
       >
-        {/* brand lockup — mark + wordmark + the identity's single gold rule */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--s2)' }}>
-          <LogoMark size={56} boot />
+        {/* brand lockup — the hallmark dial hero + wordmark + the gold rule */}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--s3)' }}>
+          <div style={{ color: 'var(--ink-400)' }}>
+            <HallmarkDial size={140} />
+          </div>
           <Wordmark size={28} />
           <div
             aria-hidden
@@ -44,7 +47,6 @@ export function BootScreen() {
               width: 40,
               height: 1,
               background: 'var(--accent)',
-              marginTop: 'var(--s2)',
               opacity: 0.9,
             }}
           />
