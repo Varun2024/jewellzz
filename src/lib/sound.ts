@@ -100,10 +100,27 @@ export function drop(): void {
   tone(c, 523.3,  t, 0.004, 0.015, 0.10, 0.7, 'sine'); // C5
 }
 
+/** Generic success — a soft rising third. Lighter than the sale bell, which
+ *  stays reserved for a posted bill; this is for saves, updates, confirms. */
+export function ok(): void {
+  const c = guard(); if (!c) return;
+  const t = c.currentTime;
+  tone(c, 659.3, t,        0.004, 0.015, 0.14, 0.50, 'sine'); // E5
+  tone(c, 880.0, t + 0.07, 0.004, 0.020, 0.20, 0.55, 'sine'); // A5 (rising)
+}
+
 /** Error — subdued minor-third dyad. */
 export function tick(): void {
   const c = guard(); if (!c) return;
   const t = c.currentTime;
   tone(c, 349.2,  t, 0.004, 0.03, 0.14, 0.6, 'sine');  // F4
   tone(c, 415.3,  t, 0.004, 0.03, 0.14, 0.5, 'sine');  // Ab4
+}
+
+/** Nav / tab change — a faint, dry click. Kept distinct from tick (error)
+ *  so moving between screens never sounds like a mistake. */
+export function nav(): void {
+  const c = guard(); if (!c) return;
+  const t = c.currentTime;
+  tone(c, 587.3, t, 0.002, 0.006, 0.05, 0.4, 'sine'); // D5 — short + quiet
 }

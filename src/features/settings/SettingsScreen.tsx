@@ -5,7 +5,7 @@ import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { rupeesToPaise } from '@/lib/format';
 import { CategoryBadge } from '@/components/CategoryBadge';
-import { Buildings, Coins, Plus, Trash, Users, SpeakerHigh } from '@phosphor-icons/react';
+import { Buildings, Coins, Plus, Trash, Users, SpeakerHigh, Key, Prohibit } from '@phosphor-icons/react';
 import type { MetalRate } from '@shared/ipc';
 import {
   Sheet, Button, Field, Rupee, Pill, Progress, Empty, toast,
@@ -339,7 +339,7 @@ function SoundCard() {
         <HeaderLabel
           icon={<SpeakerHigh size={18} color="var(--accent-press)" />}
           title="Sound"
-          hint="opt-in cues on sale post, backup, item added"
+          hint="opt-in cues for actions, alerts & navigation"
         />
       }
     >
@@ -349,8 +349,9 @@ function SoundCard() {
             {on ? 'Sound is on' : 'Sound is off'}
           </div>
           <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', marginTop: 2 }}>
-            Short, quiet cues for sale posted, ledger sealed, and toast feedback.
-            Nothing plays unless this is on.
+            Quiet cues as you work — a chime when a bill posts, the seal on backup,
+            a soft click between screens, and distinct notes for a save versus an
+            error. They stand in for pop-ups. Nothing plays unless this is on.
           </div>
         </div>
         <Button variant={on ? 'primary' : 'secondary'} onClick={toggle}>
@@ -403,7 +404,7 @@ function UsersCard() {
 
   return (
     <Sheet
-      title={<HeaderLabel icon={<Users size={18} color="var(--accent-press)" />} title="Users & PINs" hint="owner sees ledgers, exports, settings · counter can sell + purchase" />}
+      title={<HeaderLabel icon={<Users size={18} color="var(--accent-press)" />} title="Users & PINs" hint="who can sign in" />}
       action={!addForm && (
         <Button onClick={() => setAddForm({ name: '', role: 'counter', pin: '' })} leading={<Plus size={12} weight="bold" />}>
           Add user
@@ -500,17 +501,20 @@ function UsersCard() {
                         >save</button>
                       </div>
                     ) : u.active ? (
-                      <div style={{ display: 'inline-flex', gap: 'var(--s2)', justifyContent: 'flex-end' }}>
-                        <Button variant="link" onClick={() => { setPinForId(u.id); setNewPin(''); }}>
-                          change PIN
-                        </Button>
-                        <Button
-                          variant="link"
-                          onClick={() => onDeactivate(u)}
-                          style={{ color: 'var(--neg)' }}
+                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end' }}>
+                        <button
+                          className="set-rowbtn"
+                          onClick={() => { setPinForId(u.id); setNewPin(''); }}
                         >
-                          deactivate
-                        </Button>
+                          <Key size={13} weight="regular" /> Change PIN
+                        </button>
+                        <button
+                          className="set-rowbtn set-rowbtn--danger"
+                          onClick={() => onDeactivate(u)}
+                          disabled={deact.loading}
+                        >
+                          <Prohibit size={13} weight="regular" /> Deactivate
+                        </button>
                       </div>
                     ) : null}
                   </td>
@@ -532,10 +536,12 @@ function UsersCard() {
 
 function HeaderLabel({ icon, title, hint }: { icon: React.ReactNode; title: string; hint: string }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s2)' }}>
-      {icon}
-      <span>{title}</span>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s2)', minWidth: 0 }}>
+      <span style={{ flex: 'none', display: 'inline-flex' }}>{icon}</span>
+      <span style={{ flex: 'none', whiteSpace: 'nowrap' }}>{title}</span>
       <span style={{
+        flex: '0 1 auto', minWidth: 0,
+        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
         fontSize: 'var(--t-xs)', color: 'var(--text-faint)',
         textTransform: 'uppercase', letterSpacing: '0.08em',
         fontWeight: 400,

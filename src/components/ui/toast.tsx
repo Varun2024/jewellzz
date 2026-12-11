@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
-import { tick as playTick, drop as playDrop } from '@/lib/sound';
+import { tick as playTick, drop as playDrop, ok as playOk } from '@/lib/sound';
 
 type Tone = 'success' | 'error' | 'info';
 
@@ -57,7 +57,9 @@ function push(tone: Tone, title: string, opts?: { body?: string; duration?: numb
   entries = [entry, ...entries].slice(0, MAX_VISIBLE);
   emit();
   // Short-form audio cue — honoured only if the user opted into sound.
+  // Each tone has its own voice so sound alone reads as success/error/info.
   if (tone === 'error') playTick();
+  else if (tone === 'success') playOk();
   else playDrop();
   if (entry.duration > 0) {
     setTimeout(() => dismiss(id), entry.duration);

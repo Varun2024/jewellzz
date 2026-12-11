@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { tick as playError } from '@/lib/sound';
 
 // ponytail: minimal async state. Skipped SWR/react-query — MVP doesn't need cache invalidation policies.
 
@@ -56,6 +57,10 @@ export function useMutation<A, T>(fn: (arg: A) => Promise<T>) {
       setLoading(false);
       const msg = errText(e);
       setError(msg);
+      // Audible error notification for every failed action — covers inline
+      // banners that never raise a toast. The 70ms guard in sound.ts dedupes
+      // when the caller also toasts the same failure.
+      playError();
       throw new Error(msg);
     }
   }, [fn]);

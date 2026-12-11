@@ -33,6 +33,7 @@ import { Bell } from '@/features/bell/Bell';
 import { ShortcutSheet } from '@/features/shortcuts/ShortcutSheet';
 import { LogoMark } from '@/components/Logo';
 import { Kbd, Rupee } from '@/components/ui';
+import { nav as playNav } from '@/lib/sound';
 
 type NavEntry = {
   key: string;
@@ -64,6 +65,15 @@ export function Shell({
   initialActive?: NavKey;
 }) {
   const [active, setActive] = useState<NavKey>(initialActive);
+  // Nav changes play a faint click (the same feedback layer as the login
+  // keypad). A ref keeps `go` correct inside long-lived listeners without a
+  // stale closure, and silences the cue when the target is already active.
+  const activeRef = useRef<NavKey>(initialActive);
+  const go = (key: NavKey) => {
+    if (key !== activeRef.current) playNav();
+    activeRef.current = key;
+    setActive(key);
+  };
   const visibleNav = NAV.filter((n) => !n.ownerOnly || me.role === 'owner');
   const [hintOpen, setHintOpen] = useState(() => localStorage.getItem('jewelzz.hint.dismissed') !== '1');
   const [rates, setRates] = useState<Record<string, number>>({});
@@ -138,7 +148,7 @@ export function Shell({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const m = NAV.find((n) => n.shortcut === e.key && (!n.ownerOnly || me.role === 'owner'));
-      if (m) { e.preventDefault(); setActive(m.key); }
+      if (m) { e.preventDefault(); go(m.key); }
       if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
         e.preventDefault();
         document.querySelector<HTMLInputElement>('input[placeholder^="search"]')?.focus();
@@ -153,9 +163,9 @@ export function Shell({
   return (
     <div className="ds-v2" style={{ display: 'flex', height: '100%', background: 'var(--bg)' }}>
       <Bell
-        onJumpItems={() => setActive('items')}
-        onJumpParties={() => setActive('parties')}
-        onJumpTo={(a) => setActive(a as NavKey)}
+        onJumpItems={() => go('items')}
+        onJumpParties={() => go('parties')}
+        onJumpTo={(a) => go(a as NavKey)}
       />
       <ShortcutSheet />
 
@@ -177,7 +187,7 @@ export function Shell({
               <button
                 key={n.key}
                 className={`app-nav-item${isActive ? ' on' : ''}`}
-                onClick={() => setActive(n.key)}
+                onClick={() => go(n.key)}
                 aria-current={isActive ? 'page' : undefined}
               >
                 <span className="ic"><Icon size={17} active={isActive} /></span>
@@ -206,8 +216,8 @@ export function Shell({
           <div style={{ marginLeft: 'auto' }}>
             <SearchBar
               onPick={(hit) => {
-                if (hit.kind === 'item')  setActive('items');
-                if (hit.kind === 'party') setActive('parties');
+                if (hit.kind === 'item')  go('items');
+                if (hit.kind === 'party') go('parties');
               }}
             />
           </div>
@@ -248,7 +258,7 @@ export function Shell({
         {/* Screen area — keyed wrapper triggers the screen-enter animation on every nav change */}
         <main style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
           <div key={active} className="ds-v2 screen-enter" style={{ height: '100%' }}>
-            <Screen area={active} me={me} onOpenCounter={() => setActive('sale')} />
+            <Screen area={active} me={me} onOpenCounter={() => go('sale')} />
           </div>
         </main>
 
