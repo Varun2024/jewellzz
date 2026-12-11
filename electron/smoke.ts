@@ -1429,7 +1429,9 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       chk('start cashPaise', p.cashPaise, -1_000_000);
 
       const RATE = 700000;
-      const seeded = (db.prepare(`SELECT rate_paise_per_g r FROM metal_rates WHERE category='gold' AND stamp='22k' ORDER BY id DESC LIMIT 1`).get() as any).r as number;
+      const seededRow = db.prepare(`SELECT rate_paise_per_g r FROM metal_rates WHERE category='gold' AND stamp='22k' ORDER BY id DESC LIMIT 1`).get() as any;
+      if (!seededRow) throw new Error('expected seeded gold 22k rate in metal_rates');
+      const seeded = seededRow.r as number;
       if (seeded === RATE) throw new Error('seeded rate equals test rate; pick another literal');
       const amount = Math.round(fineWeightUg(30_000_000, 'gold', '22k') * RATE / 1_000_000);
       const mBefore = cnt('metal_ledger'), cBefore = cnt('cash_ledger');
@@ -1453,6 +1455,15 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       chk('after metal pay goldFineUg', p.goldFineUg, 0);
       const ml = db.prepare(`SELECT COUNT(*) c FROM metal_ledger WHERE party_id = ? AND ref_type = 'payment' AND credit_ug = 20000000 AND debit_ug = 0`).get(pid) as any;
       chk('payment metal_ledger credit row', ml.c, 1);
+      // inverse direction: cashToMetal credits the metal pot, debits the cash pot, party_ledger only
+      const amount2 = Math.round(fineWeightUg(10_000_000, 'gold', '22k') * RATE / 1_000_000);
+      const m2 = cnt('metal_ledger'), c2 = cnt('cash_ledger');
+      postConversion(db, { partyId: pid, direction: 'cashToMetal', category: 'gold', stamp: '22k', grossUg: 10_000_000, ratePaisePerG: RATE });
+      p = partyPots(db, pid);
+      chk('cashToMetal goldFineUg', p.goldFineUg, fineWeightUg(-10_000_000, 'gold', '22k'));
+      chk('cashToMetal cashPaise', p.cashPaise, -amount + amount2);
+      chk('cashToMetal added no metal_ledger', cnt('metal_ledger'), m2);
+      chk('cashToMetal added no cash_ledger', cnt('cash_ledger'), c2);
       return `amount ${amount}, cash ${p.cashPaise}, gold ${p.goldFineUg}`;
     } finally {
       db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ? AND action IN ('convert','payment')`).run(pid);
