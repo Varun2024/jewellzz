@@ -3,7 +3,7 @@
  * auditConfirm and is only ever fed the pieces the latest reconcile returned in `missing`.
  * Unexpected tags (sold / repair / unknown) are flag-only: no status-change call is made on them. */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtGrams } from '@/lib/format';
@@ -29,6 +29,10 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
   const [rev, setRev] = useState(0);
   const [done, setDone] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  // Synchronous mirror of `scanned`: two scans landing before a re-render must both count and dedupe correctly.
+  const scannedRef = useRef<string[]>([]);
+  // Last key-matched result, for DISPLAY only (count + bar) so it doesn't flicker to 0 while reconciling.
+  const shownRef = useRef<{ scope: string; result: AuditReconcileResult } | null>(null);
 
   const items = useAsync<Item[]>(() => invoke(CH.itemsList), []);
   const designs = (items.data ?? []).filter((i) => i.category === 'gold' || i.category === 'silver');
@@ -41,6 +45,8 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
     [key],
   );
   const fresh = rec.data && rec.data.key === key && !rec.loading ? rec.data.result : null;
+  if (fresh) shownRef.current = { scope: scopeKey(scope), result: fresh };
+  const shown = shownRef.current && shownRef.current.scope === scopeKey(scope) ? shownRef.current.result : null;
 
   const confirm = useMutation<{ pieceIds: number[] }, { movedIds: number[] }>((p) => invoke(CH.auditConfirm, p));
 
@@ -48,10 +54,13 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
     const tag = raw.trim();
     if (!tag || !scope) return;
     setDone(null);
-    const dup = scanned.includes(tag);
+    const dup = scannedRef.current.includes(tag);
     setLast({ tag, dup });
-    if (!dup) setScanned([...scanned, tag]);
-  }, [scope, scanned]);
+    if (!dup) {
+      scannedRef.current = [...scannedRef.current, tag];
+      setScanned(scannedRef.current);
+    }
+  }, [scope]);
 
   const { onKeyDown: scanKeyDown } = useScanner((code) => { setText(''); addTag(code); });
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -60,6 +69,7 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
   }
 
   function pickScope(v: string) {
+    scannedRef.current = []; shownRef.current = null;
     setScanned([]); setLast(null); setDone(null); setShowAll(false); setRev((n) => n + 1);
     if (!v) setScope(null);
     else if (v === 'gold' || v === 'silver') setScope({ kind: 'category', category: v });
@@ -68,7 +78,8 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
   const scopeValue = !scope ? '' : scope.kind === 'category' ? scope.category : scope.kind === 'item' ? `item:${scope.itemId}` : '';
 
   async function markMissing() {
-    if (!fresh || fresh.missing.length === 0) return;
+    // Zero scans would make the whole expected set 'missing' — never allow that.
+    if (!fresh || scanned.length === 0 || fresh.missing.length === 0) return;
     const pieces = fresh.missing; // only reconcile-returned missing pieces, never anything else
     const preview = pieces.slice(0, 5).map((p) => p.tagCode).join(', ') + (pieces.length > 5 ? ` and ${pieces.length - 5} more` : '');
     if (!window.confirm(`Mark ${pieces.length} piece(s) as MISSING?\n\n${preview}\n\nThey leave stock and this is recorded in the audit log.`)) return;
@@ -81,8 +92,8 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
 
   const missing = fresh?.missing ?? [];
   const unexpected = fresh?.unexpected ?? [];
-  const expected = fresh?.expectedCount ?? 0;
-  const matched = fresh ? expected - missing.length : 0; // expected pieces found; unexpected scans are not counted
+  const expected = shown?.expectedCount ?? 0;
+  const matched = shown ? expected - shown.missing.length : 0; // expected pieces found; unexpected scans are not counted
   const pct = expected > 0 ? Math.min(100, Math.round((matched / expected) * 100)) : 0;
   const allClear = !!fresh && scanned.length > 0 && missing.length === 0 && unexpected.length === 0;
   const lastUnexp = last && unexpected.find((u) => u.tagCode === last.tag);
@@ -166,10 +177,10 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
               )}
               {missing.length > 0 && (
                 <div style={{ padding: 'var(--s3)', display: 'flex', gap: 'var(--s3)', alignItems: 'center' }}>
-                  <button className="btn btn--primary" disabled={confirm.loading || rec.loading} onClick={() => void markMissing()}>
+                  <button className="btn btn--primary" disabled={confirm.loading || rec.loading || scanned.length === 0} onClick={() => void markMissing()}>
                     {confirm.loading ? 'Marking…' : `Mark ${missing.length} as missing…`}
                   </button>
-                  <span style={mute}>asks you to confirm first</span>
+                  <span style={mute}>{scanned.length === 0 ? 'scan pieces first' : 'asks you to confirm first'}</span>
                 </div>
               )}
             </Sheet>
