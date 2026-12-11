@@ -46,3 +46,8 @@ exports/
 backups/
 .claude/
 smoke.json
+
+.superpowers/
+
+# Client business material — never commit (confidential)
+WhatsApp Image*.jpeg
