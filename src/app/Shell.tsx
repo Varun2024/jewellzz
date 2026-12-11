@@ -8,8 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   HomeIcon,
-  SaleIcon, PurchaseIcon, StockIcon, LedgersIcon, PartiesIcon, ItemsIcon,
-  CatalogIcon, KarigarIcon, RefiningIcon, JobsIcon, ReportsIcon,
+  SaleIcon, StockIcon,
   SettingsIcon, BackupIcon, DevIcon,
 } from '@/components/icons/nav';
 import { CH, invoke } from '@/lib/ipc';
@@ -47,20 +46,10 @@ type NavEntry = {
 const NAV = [
   { key: 'home',     label: 'Today',    shortcut: '',    icon: HomeIcon, ownerOnly: true },
   { key: 'sale',     label: 'Sale',     shortcut: 'F2',  icon: SaleIcon },
-  { key: 'purchase', label: 'Purchase', shortcut: 'F3',  icon: PurchaseIcon },
-  { key: 'inflow',   label: 'Inflow',   shortcut: '',    icon: PurchaseIcon },
   { key: 'stock',    label: 'Stock',    shortcut: 'F4',  icon: StockIcon },
-  { key: 'ledgers',  label: 'Ledgers',  shortcut: 'F5',  icon: LedgersIcon },
-  { key: 'parties',  label: 'Parties',  shortcut: 'F6',  icon: PartiesIcon },
-  { key: 'items',    label: 'Items',    shortcut: 'F7',  icon: ItemsIcon },
-  { key: 'catalog',  label: 'Catalog',  shortcut: '',    icon: CatalogIcon },
-  { key: 'karigar',  label: 'Karigar',  shortcut: 'F8',  icon: KarigarIcon },
-  { key: 'refining', label: 'Refining', shortcut: '',    icon: RefiningIcon },
-  { key: 'jobs',     label: 'Jobs',     shortcut: '',    icon: JobsIcon },
-  { key: 'reports',  label: 'Reports',  shortcut: 'F12', icon: ReportsIcon },
-  { key: 'settings', label: 'Settings', shortcut: '',    icon: SettingsIcon },
-  { key: 'backup',   label: 'Backup',   shortcut: 'F10', icon: BackupIcon },
-  { key: 'dev',      label: 'Dev',      shortcut: 'F11', icon: DevIcon },
+  { key: 'settings', label: 'Settings', shortcut: '',    icon: SettingsIcon, ownerOnly: true },
+  { key: 'backup',   label: 'Backup',   shortcut: 'F10', icon: BackupIcon, ownerOnly: true },
+  { key: 'dev',      label: 'Dev',      shortcut: 'F11', icon: DevIcon, ownerOnly: true },
 ] satisfies readonly NavEntry[];
 
 type NavKey = (typeof NAV)[number]['key'];
