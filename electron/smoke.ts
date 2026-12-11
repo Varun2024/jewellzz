@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase, computeLine } from './txn';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance, ON_HAND_SQL } from './inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditReconcile, auditConfirmMissing, stockBalance, ON_HAND_SQL } from './inventory';
 import { catalogGrid } from './photos';
 import { tagCode } from './tagcode';
 import { computeAgeing } from './ageing';
@@ -11,6 +11,9 @@ import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refini
 import { runBackupNow } from './backup';
 import { printSaleInvoice } from './print';
 import { writeCsvSales, writeCsvPurchases } from './export';
+import { partyPots, postConversion, recordPayment } from './party-ledger';
+import { postReceive } from './receive';
+import { fineWeightUg } from '../shared/purity';
 import { computeGstr1, computeGstr3b, computeHsnSummary, writeGstr1Csv, writeGstr3bCsv, writeHsnCsv } from './gst';
 
 // ponytail: one long script, each step wrapped in a step() helper.
@@ -1084,6 +1087,55 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     }
   });
 
+  await step('inventory: scoped audit reconcile separates missing from unexpected (sold scan never missing)', () => {
+    const itemId = mk(`SM-AR-${run}`, `Smoke Reconcile ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 9000000, 9000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      const d = (gross: number) => ({
+        itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const { pieceIds } = convertLot(db, { lotId, pieces: [d(1_000_000), d(1_000_000), d(1_000_000), d(1_000_000), d(500_000)] });
+      const [a, b, c, e, sold] = pieceIds;
+      db.prepare(`UPDATE pieces SET status = 'sold' WHERE id = ?`).run(sold);
+      const tag = (id: number) => (db.prepare('SELECT tag_code FROM pieces WHERE id = ?').get(id) as any).tag_code as string;
+      const ledN = () => (db.prepare('SELECT COUNT(*) n FROM stock_ledger WHERE item_id = ?').get(itemId) as any).n as number;
+      const n0 = ledN();
+
+      const r = auditReconcile(db, { seenTagCodes: [tag(a), tag(b), tag(c), tag(c), tag(sold)], scope: { kind: 'item', itemId } });
+      if (r.expectedCount !== 4) throw new Error(`expectedCount ${r.expectedCount}, expected 4`);
+      if (r.scannedCount !== 4) throw new Error(`scannedCount ${r.scannedCount}, expected 4 (dupe scan counted once)`);
+      if (r.missing.length !== 1 || r.missing[0].id !== e || r.missing[0].tagCode !== tag(e)) throw new Error(`missing ${JSON.stringify(r.missing)}, expected only piece ${e}`);
+      if (r.unexpected.length !== 1 || r.unexpected[0].tagCode !== tag(sold) || r.unexpected[0].status !== 'sold') throw new Error(`unexpected ${JSON.stringify(r.unexpected)}`);
+
+      // unknown tag + category scope (other gold items in the real DB may add to counts, so assert only on this run's data)
+      const r2 = auditReconcile(db, { seenTagCodes: [`NOPE-${run}`], scope: { kind: 'item', itemId } });
+      if (r2.expectedCount !== 4 || r2.missing.length !== 4 || r2.unexpected.length !== 1 || r2.unexpected[0].status !== 'unknown') throw new Error(`unknown-tag reconcile ${JSON.stringify(r2)}`);
+      const rc = auditReconcile(db, { seenTagCodes: [tag(a)], scope: { kind: 'category', category: 'gold' } });
+      if (!rc.missing.some((p) => p.id === b) || rc.missing.some((p) => p.id === a || p.id === sold)) throw new Error('category scope missing wrong');
+      const rs = auditReconcile(db, { seenTagCodes: [tag(a)], scope: { kind: 'category', category: 'silver' } });
+      if (rs.missing.some((p) => p.itemId === itemId) || rs.unexpected.length !== 1) throw new Error('silver scope should treat gold piece as unexpected');
+
+      let badSold = false;
+      try { auditConfirmMissing(db, [sold]); } catch { badSold = true; }
+      if (!badSold) throw new Error('auditConfirmMissing accepted a sold piece');
+      const statuses = db.prepare('SELECT status FROM pieces WHERE item_id = ? ORDER BY id').all(itemId).map((x: any) => x.status).join(',');
+      if (statuses !== 'in_stock,in_stock,in_stock,in_stock,sold' || ledN() !== n0) throw new Error('reconcile was not read-only');
+      return 'expected 4, scanned 4 distinct, missing = 1 unscanned in_stock, sold scan -> unexpected (never missing), unknown tag, category scopes, read-only';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
   await step('inventory: audit returns only unscanned in_stock pieces; confirm-missing guarded + ledgered', () => {
     const itemId = mk(`SM-AU-${run}`, `Smoke Audit ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
     try {
@@ -1275,6 +1327,237 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('party pots: per-metal fine derived from gross, cash incl. opening', () => {
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role, opening_cash, opening_metal_ug) VALUES (?, 'customer', 300000, 5000000) RETURNING id`,
+    ).get(`Smoke Pots ${run}`) as any).id);
+    try {
+      const ins = db.prepare(
+        `INSERT INTO party_ledger (party_id, ref_type, kind, category, stamp, debit, credit) VALUES (?, 'smoke', ?, ?, ?, ?, ?)`,
+      );
+      ins.run(pid, 'metal', 'gold', '22k', 10_000_000, 0);
+      ins.run(pid, 'metal', 'gold', '22k', 0, 4_000_000);
+      ins.run(pid, 'metal', 'silver', '999', 100_000_000, 0);
+      ins.run(pid, 'cash', null, null, 500000, 0);
+      const p = partyPots(db, pid);
+      const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+      chk('goldFineUg', p.goldFineUg, fineWeightUg(6_000_000, 'gold', '22k'));
+      chk('silverFineUg', p.silverFineUg, fineWeightUg(100_000_000, 'silver', '999'));
+      chk('goldFineUg literal (22k = 9166bp)', p.goldFineUg, 5_499_600);
+      // opening_metal_ug = 5_000_000 on the party must not leak into any metal pot
+      chk('cashPaise', p.cashPaise, 800000);
+      if (p.goldFineUg === p.silverFineUg) throw new Error('gold and silver pots were summed');
+      const g = p.byStamp.find((b) => b.category === 'gold' && b.stamp === '22k');
+      chk('22k grossUg', g?.grossUg, 6_000_000);
+      return `gold ${p.goldFineUg} silver ${p.silverFineUg} cash ${p.cashPaise}`;
+    } finally {
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+    }
+  });
+
+  await step('receive: unified non-GST post -> lots + per-metal party pots + conserved convert/reverse', () => {
+    const gItem = mk(`SM-RC-G-${run}`, `Smoke Receive Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const sItem = mk(`SM-RC-S-${run}`, `Smoke Receive Silver ${run}`, 'silver', 'gms', '999', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke Receive ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const r = postReceive(db, {
+        partyId: pid, billNo: `RC-${run}`, docType: 'challan', billDate: now,
+        lines: [
+          { itemId: gItem, stamp: '22k', receivedWtUg: 84_600_000, panniWtUg: 2_200_000, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 4_378_800 },
+          { itemId: sItem, stamp: '999', receivedWtUg: 120_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 0 },
+        ],
+        settlement: { metalGiven: [{ category: 'gold', stamp: '22k', grossUg: 50_000_000 }], cashPaidPaise: 0, method: 'metal', includeMetal: true },
+      });
+      chk('lotIds', r.lotIds.length, 2);
+      const dt = db.prepare('SELECT doc_type FROM purchase_bills WHERE id = ?').get(r.billId) as any;
+      chk('doc_type', dt.doc_type, 'challan');
+      const p = partyPots(db, pid);
+      chk('goldFineUg', p.goldFineUg, fineWeightUg(-(82_400_000 - 50_000_000), 'gold', '22k'));
+      chk('silverFineUg', p.silverFineUg, fineWeightUg(-120_000_000, 'silver', '999'));
+      chk('cashPaise', p.cashPaise, -4_378_800);
+      if (p.goldFineUg === p.silverFineUg) throw new Error('gold and silver pots were summed');
+      // shop ledgers = physical movement: received metal is debit, metalGiven credit; unpaid making writes NO cash row
+      const mm = db.prepare(`SELECT category, COALESCE(SUM(debit_ug - credit_ug),0) n FROM metal_ledger WHERE ref_type='receive' AND ref_id = ? GROUP BY category`).all(r.billId) as any[];
+      chk('metal_ledger gold net', mm.find((x) => x.category === 'gold')?.n, 32_400_000);
+      chk('metal_ledger silver net', mm.find((x) => x.category === 'silver')?.n, 120_000_000);
+      const cm = db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE ref_type='receive' AND ref_id = ?`).get(r.billId) as any;
+      chk('cash_ledger net (no cash moved)', cm.n, 0);
+      chk('cash_ledger rows', (db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE ref_type='receive' AND ref_id = ?`).get(r.billId) as any).c, 0);
+
+      // µg conservation: convert 3 pieces from the gold lot, reverse one
+      const goldLot = r.lotIds[0];
+      const d = (gross: number) => ({
+        itemId: gItem, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const { pieceIds } = convertLot(db, { lotId: goldLot, pieces: [d(3_000_000), d(2_000_000), d(1_000_000)] });
+      reverseConvert(db, pieceIds[0]);
+      const ph = pieceIds.join(',');
+      const net = db.prepare(`SELECT COALESCE(SUM(delta_wt_ug),0) n FROM stock_ledger WHERE lot_id = ? OR piece_id IN (${ph})`).get(goldLot) as any;
+      chk('stock_ledger net == received', net.n, 84_600_000);
+      const lot = db.prepare('SELECT remaining_wt_ug FROM stock_lots WHERE id = ?').get(goldLot) as any;
+      const act = db.prepare(`SELECT COALESCE(SUM(gross_wt_ug),0) n FROM pieces WHERE id IN (${ph}) AND status='in_stock' AND active=1`).get() as any;
+      chk('remaining + active pieces == received', lot.remaining_wt_ug + act.n, 84_600_000);
+      return `lots ${r.lotIds.length}, gold fine ${p.goldFineUg}, silver fine ${p.silverFineUg}, cash ${p.cashPaise}`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id IN (?, ?))`).run(gItem, sItem);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id IN (?, ?))`).run(gItem, sItem);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id IN (?, ?)').run(gItem, sItem);
+      db.prepare('DELETE FROM pieces WHERE item_id IN (?, ?)').run(gItem, sItem);
+      db.prepare('DELETE FROM stock_lots WHERE item_id IN (?, ?)').run(gItem, sItem);
+      db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id IN (?, ?)').run(gItem, sItem);
+    }
+  });
+
+  await step('receive: bank payment reduces party cash pot but writes NO cash_ledger row; cash does', () => {
+    const gItem = mk(`SM-RB-G-${run}`, `Smoke RecvBank Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke RecvBank ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const drawer = (billId: number) => (db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE ref_type='receive' AND ref_id = ?`).get(billId) as any);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const post = (method: 'bank' | 'cash', billNo: string) => postReceive(db, {
+        partyId: pid, billNo, docType: 'challan', billDate: now,
+        lines: [{ itemId: gItem, stamp: '22k', receivedWtUg: 10_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 100_000 }],
+        settlement: { metalGiven: [], cashPaidPaise: 30_000, method, includeMetal: true },
+      });
+      const before = partyPots(db, pid).cashPaise;
+      const b = post('bank', `RB-${run}`);
+      chk('bank: party cash pot moved by -making+paid', partyPots(db, pid).cashPaise - before, -100_000 + 30_000);
+      chk('bank: cash_ledger rows', drawer(b.billId).c, 0);
+      const mid = partyPots(db, pid).cashPaise;
+      const c = post('cash', `RC2-${run}`);
+      chk('cash: party cash pot moved by -making+paid', partyPots(db, pid).cashPaise - mid, -100_000 + 30_000);
+      chk('cash: cash_ledger rows', drawer(c.billId).c, 1);
+      chk('cash: drawer credit (cash out)', drawer(c.billId).n, -30_000);
+      return 'bank: 0 drawer rows, cash: 1 drawer row, party pot moves for both';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(gItem);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(gItem);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(gItem);
+      db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(gItem);
+    }
+  });
+
+  await step('receive: failure mid-bill rolls back everything', () => {
+    const gItem = mk(`SM-RF-G-${run}`, `Smoke RecvFail Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke RecvFail ${run}`) as any).id);
+    const cnt = (sql: string, ...a: any[]) => (db.prepare(sql).get(...a) as any).c as number;
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      let threw = false;
+      try {
+        postReceive(db, {
+          partyId: pid, billNo: `RF-${run}`, docType: 'challan', billDate: now,
+          lines: [
+            { itemId: gItem, stamp: '22k', receivedWtUg: 10_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 100_000 },
+            { itemId: gItem, stamp: 'bogus', receivedWtUg: 5_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 0 },
+          ],
+          settlement: { metalGiven: [{ category: 'gold', stamp: '22k', grossUg: 1_000_000 }], cashPaidPaise: 5_000, method: 'cash', includeMetal: true },
+        });
+      } catch { threw = true; }
+      if (!threw) throw new Error('invalid stamp did not throw');
+      const left = [
+        cnt('SELECT COUNT(*) c FROM purchase_bills WHERE party_id = ?', pid),
+        cnt('SELECT COUNT(*) c FROM stock_lots WHERE item_id = ?', gItem),
+        cnt('SELECT COUNT(*) c FROM stock_ledger WHERE item_id = ?', gItem),
+        cnt('SELECT COUNT(*) c FROM party_ledger WHERE party_id = ?', pid),
+        cnt('SELECT COUNT(*) c FROM metal_ledger WHERE party_id = ?', pid),
+        cnt('SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ?', pid),
+        cnt(`SELECT COUNT(*) c FROM audit_log WHERE entity = 'receive_bill' AND after LIKE ?`, `%RF-${run}%`),
+      ];
+      if (left.some((n) => n !== 0)) throw new Error(`rows leaked after rollback: ${left.join(',')}`);
+      return 'all 7 tables empty after failed bill';
+    } finally {
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(gItem);
+    }
+  });
+
+  await step('party conversion + payment: party_ledger-only convert; payment debits obligation and moves real cash', () => {
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke Convert ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const cnt = (t: string) => (db.prepare(`SELECT COUNT(*) c FROM ${t} WHERE party_id = ?`).get(pid) as any).c as number;
+    try {
+      const ins = db.prepare(
+        `INSERT INTO party_ledger (party_id, ref_type, kind, category, stamp, debit, credit) VALUES (?, 'smoke', ?, ?, ?, ?, ?)`,
+      );
+      ins.run(pid, 'metal', 'gold', '22k', 0, 50_000_000);
+      ins.run(pid, 'cash', null, null, 0, 1_000_000);
+      let p = partyPots(db, pid);
+      chk('start goldFineUg', p.goldFineUg, fineWeightUg(-50_000_000, 'gold', '22k'));
+      chk('start cashPaise', p.cashPaise, -1_000_000);
+
+      const RATE = 700000;
+      const seededRow = db.prepare(`SELECT rate_paise_per_g r FROM metal_rates WHERE category='gold' AND stamp='22k' ORDER BY id DESC LIMIT 1`).get() as any;
+      if (!seededRow) throw new Error('expected seeded gold 22k rate in metal_rates');
+      const seeded = seededRow.r as number;
+      if (seeded === RATE) throw new Error('seeded rate equals test rate; pick another literal');
+      const amount = Math.round(fineWeightUg(30_000_000, 'gold', '22k') * RATE / 1_000_000);
+      const mBefore = cnt('metal_ledger'), cBefore = cnt('cash_ledger');
+      postConversion(db, { partyId: pid, direction: 'metalToCash', category: 'gold', stamp: '22k', grossUg: 30_000_000, ratePaisePerG: RATE });
+      p = partyPots(db, pid);
+      chk('after convert goldFineUg', p.goldFineUg, fineWeightUg(-20_000_000, 'gold', '22k'));
+      chk('after convert cashPaise', p.cashPaise, -1_000_000 - amount);
+      chk('convert added no metal_ledger', cnt('metal_ledger'), mBefore);
+      chk('convert added no cash_ledger', cnt('cash_ledger'), cBefore);
+      const seededAmt = Math.round(fineWeightUg(30_000_000, 'gold', '22k') * seeded / 1_000_000);
+      if (p.cashPaise === -1_000_000 - seededAmt) throw new Error('conversion used the seeded rate, not the passed rate');
+
+      recordPayment(db, { partyId: pid, cashPaise: 1_000_000 });
+      p = partyPots(db, pid);
+      chk('after pay cashPaise', p.cashPaise, -amount);
+      const cr = db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ? AND ref_type = 'payment' AND credit_paise = 1000000 AND debit_paise = 0`).get(pid) as any;
+      chk('payment cash_ledger credit row', cr.c, 1);
+
+      recordPayment(db, { partyId: pid, cashPaise: 0, metal: { category: 'gold', stamp: '22k', grossUg: 20_000_000 } });
+      p = partyPots(db, pid);
+      chk('after metal pay goldFineUg', p.goldFineUg, 0);
+      const ml = db.prepare(`SELECT COUNT(*) c FROM metal_ledger WHERE party_id = ? AND ref_type = 'payment' AND credit_ug = 20000000 AND debit_ug = 0`).get(pid) as any;
+      chk('payment metal_ledger credit row', ml.c, 1);
+      // inverse direction: cashToMetal credits the metal pot, debits the cash pot, party_ledger only
+      const amount2 = Math.round(fineWeightUg(10_000_000, 'gold', '22k') * RATE / 1_000_000);
+      const m2 = cnt('metal_ledger'), c2 = cnt('cash_ledger');
+      postConversion(db, { partyId: pid, direction: 'cashToMetal', category: 'gold', stamp: '22k', grossUg: 10_000_000, ratePaisePerG: RATE });
+      p = partyPots(db, pid);
+      chk('cashToMetal goldFineUg', p.goldFineUg, fineWeightUg(-10_000_000, 'gold', '22k'));
+      chk('cashToMetal cashPaise', p.cashPaise, -amount + amount2);
+      chk('cashToMetal added no metal_ledger', cnt('metal_ledger'), m2);
+      chk('cashToMetal added no cash_ledger', cnt('cash_ledger'), c2);
+      return `amount ${amount}, cash ${p.cashPaise}, gold ${p.goldFineUg}`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ? AND action IN ('convert','payment')`).run(pid);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
     }
   });
 

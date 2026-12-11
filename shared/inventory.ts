@@ -72,6 +72,22 @@ export type MoveStatusInput = z.infer<typeof MoveStatusInput>;
 export const AuditInput = z.object({ seenTagCodes: z.array(z.string().min(1)) });
 export type AuditInput = z.infer<typeof AuditInput>;
 
+export const AuditReconcileInput = z.object({
+  seenTagCodes: z.array(z.string().min(1)),
+  scope: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('all') }),
+    z.object({ kind: z.literal('category'), category: z.enum(['gold', 'silver']) }),
+    z.object({ kind: z.literal('item'), itemId: z.number().int().positive() }),
+  ]),
+});
+export type AuditReconcileInput = z.infer<typeof AuditReconcileInput>;
+export type AuditReconcileResult = {
+  expectedCount: number;
+  scannedCount: number;
+  missing: Piece[];
+  unexpected: { tagCode: string; status: string }[];
+};
+
 export const AuditConfirmInput = z.object({ pieceIds: z.array(z.number().int().positive()).min(1) });
 export type AuditConfirmInput = z.infer<typeof AuditConfirmInput>;
 

@@ -8,15 +8,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   HomeIcon,
-  SaleIcon, PurchaseIcon, StockIcon, LedgersIcon, PartiesIcon, ItemsIcon,
-  CatalogIcon, KarigarIcon, RefiningIcon, JobsIcon, ReportsIcon,
+  SaleIcon, StockIcon,
   SettingsIcon, BackupIcon, DevIcon,
 } from '@/components/icons/nav';
 import { CH, invoke } from '@/lib/ipc';
 import type { MetalRate } from '@shared/ipc';
 import { PartiesScreen } from '@/features/parties/PartiesScreen';
 import { ItemsScreen } from '@/features/items/ItemsScreen';
-import { StockScreen } from '@/features/inventory/StockScreen';
+import { StockWorkspace } from '@/features/stock/StockWorkspace';
 import { SaleScreen } from '@/features/sale/SaleScreen';
 import { PurchaseScreen } from '@/features/purchase/PurchaseScreen';
 import { LedgersScreen } from '@/features/ledgers/LedgersScreen';
@@ -29,7 +28,6 @@ import { SettingsScreen } from '@/features/settings/SettingsScreen';
 import { JobsScreen } from '@/features/jobs/JobsScreen';
 import { RefiningScreen } from '@/features/refining/RefiningScreen';
 import { CatalogScreen } from '@/features/catalog/CatalogScreen';
-import { InflowScreen } from '@/features/inventory/InflowScreen';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { Bell } from '@/features/bell/Bell';
 import { ShortcutSheet } from '@/features/shortcuts/ShortcutSheet';
@@ -47,20 +45,10 @@ type NavEntry = {
 const NAV = [
   { key: 'home',     label: 'Today',    shortcut: '',    icon: HomeIcon, ownerOnly: true },
   { key: 'sale',     label: 'Sale',     shortcut: 'F2',  icon: SaleIcon },
-  { key: 'purchase', label: 'Purchase', shortcut: 'F3',  icon: PurchaseIcon },
-  { key: 'inflow',   label: 'Inflow',   shortcut: '',    icon: PurchaseIcon },
   { key: 'stock',    label: 'Stock',    shortcut: 'F4',  icon: StockIcon },
-  { key: 'ledgers',  label: 'Ledgers',  shortcut: 'F5',  icon: LedgersIcon },
-  { key: 'parties',  label: 'Parties',  shortcut: 'F6',  icon: PartiesIcon },
-  { key: 'items',    label: 'Items',    shortcut: 'F7',  icon: ItemsIcon },
-  { key: 'catalog',  label: 'Catalog',  shortcut: '',    icon: CatalogIcon },
-  { key: 'karigar',  label: 'Karigar',  shortcut: 'F8',  icon: KarigarIcon },
-  { key: 'refining', label: 'Refining', shortcut: '',    icon: RefiningIcon },
-  { key: 'jobs',     label: 'Jobs',     shortcut: '',    icon: JobsIcon },
-  { key: 'reports',  label: 'Reports',  shortcut: 'F12', icon: ReportsIcon },
-  { key: 'settings', label: 'Settings', shortcut: '',    icon: SettingsIcon },
-  { key: 'backup',   label: 'Backup',   shortcut: 'F10', icon: BackupIcon },
-  { key: 'dev',      label: 'Dev',      shortcut: 'F11', icon: DevIcon },
+  { key: 'settings', label: 'Settings', shortcut: '',    icon: SettingsIcon, ownerOnly: true },
+  { key: 'backup',   label: 'Backup',   shortcut: 'F10', icon: BackupIcon, ownerOnly: true },
+  { key: 'dev',      label: 'Dev',      shortcut: 'F11', icon: DevIcon, ownerOnly: true },
 ] satisfies readonly NavEntry[];
 
 type NavKey = (typeof NAV)[number]['key'];
@@ -149,7 +137,7 @@ export function Shell({
   // Keyboard router — F2…F12 jump between screens; `/` focuses the search bar.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      const m = NAV.find((n) => n.shortcut === e.key);
+      const m = NAV.find((n) => n.shortcut === e.key && (!n.ownerOnly || me.role === 'owner'));
       if (m) { e.preventDefault(); setActive(m.key); }
       if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
         e.preventDefault();
@@ -158,7 +146,7 @@ export function Shell({
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [me.role]);
 
   const activeItem = NAV.find((n) => n.key === active);
 
@@ -285,7 +273,7 @@ export function Shell({
             <HintKey keys={['F2']} label="new sale" />
             <HintKey keys={['F9']} label="weigh &amp; print" />
             <HintKey keys={['/']} label="search" />
-            <HintKey keys={['F10']} label="seal the day" />
+            {me.role === 'owner' && <HintKey keys={['F10']} label="seal the day" />}
             <HintKey keys={['?']} label="all shortcuts" />
             <button
               onClick={dismissHint}
@@ -431,8 +419,7 @@ function Screen({ area, me, onOpenCounter }: {
     case 'home':     return <HomeScreen me={me} onOpenCounter={onOpenCounter} />;
     case 'sale':     return <SaleScreen />;
     case 'purchase': return <PurchaseScreen />;
-    case 'inflow':   return <InflowScreen />;
-    case 'stock':    return <StockScreen />;
+    case 'stock':    return <StockWorkspace />;
     case 'ledgers':  return <LedgersScreen />;
     case 'parties':  return <PartiesScreen />;
     case 'items':    return <ItemsScreen />;

@@ -20,3 +20,8 @@ export function fmtCarat(ug: number, dp = 3): string {
 export function rupeesToPaise(r: number): number {
   return Math.round(r * 100);
 }
+
+/** Fine-metal grams, 5 decimals (e.g. 29_697_840 µg → "29.69784"). */
+export function fmtFineGrams(ug: number): string {
+  return (ug / UG_PER_GRAM).toFixed(5);
+}
