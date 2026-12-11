@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { StockMode } from './useScanner';
 import { RegisterView } from './RegisterView';
+import { ReceiveFlow } from './ReceiveFlow';
 
 const MODE_TITLE: Record<Exclude<StockMode, 'register'>, string> = {
   receive: 'Receive',
@@ -42,7 +43,7 @@ export function StockWorkspace() {
       <div style={{ padding: 'var(--s3) var(--container-pad)', borderBottom: '1px solid var(--border)' }}>
         <button className="btn" onClick={() => setMode('register')}>← Back to Register</button>
       </div>
-      <Stub title={MODE_TITLE[mode]} />
+      {mode === 'receive' ? <ReceiveFlow onDone={() => setMode('register')} /> : <Stub title={MODE_TITLE[mode]} />}
     </div>
   );
 }

@@ -30,3 +30,9 @@ export function purityFactorBp(category: string, stamp: string): number {
 export function fineWeightUg(netUg: number, category: string, stamp: string): number {
   return Math.round((netUg * purityFactorBp(category, stamp)) / 10000);
 }
+
+/** Known stamps for a metal category, in table order (empty for stone/artificial). */
+export function stampsFor(category: string): string[] {
+  const table = category === 'gold' ? GOLD_BP : category === 'silver' ? SILVER_BP : undefined;
+  return table ? Object.keys(table) : [];
+}
