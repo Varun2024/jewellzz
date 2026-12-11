@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { StockMode } from './useScanner';
+import { RegisterView } from './RegisterView';
 
 const MODE_TITLE: Record<Exclude<StockMode, 'register'>, string> = {
   receive: 'Receive',
@@ -9,7 +10,7 @@ const MODE_TITLE: Record<Exclude<StockMode, 'register'>, string> = {
   parties: 'Parties',
 };
 
-// STUB mount points — C1 builds RegisterView; C2–C5 replace each mode placeholder.
+// STUB mount points — C2–C5 replace each mode placeholder.
 function Stub({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div style={{ padding: 'var(--container-pad)' }}>
@@ -25,13 +26,14 @@ export function StockWorkspace() {
 
   if (mode === 'register') {
     return (
-      <Stub title="Register">
-        <div style={{ display: 'flex', gap: 'var(--s2)' }}>
+      <div>
+        <div style={{ display: 'flex', gap: 'var(--s2)', padding: 'var(--s3) var(--container-pad) 0' }}>
           {(Object.keys(MODE_TITLE) as Array<keyof typeof MODE_TITLE>).map((m) => (
             <button key={m} className="btn" onClick={() => setMode(m)}>{MODE_TITLE[m]}</button>
           ))}
         </div>
-      </Stub>
+        <RegisterView />
+      </div>
     );
   }
 
