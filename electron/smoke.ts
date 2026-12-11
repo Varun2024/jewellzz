@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase, computeLine } from './txn';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditConfirmMissing, stockBalance, ON_HAND_SQL } from './inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditReconcile, auditConfirmMissing, stockBalance, ON_HAND_SQL } from './inventory';
 import { catalogGrid } from './photos';
 import { tagCode } from './tagcode';
 import { computeAgeing } from './ageing';
@@ -1077,6 +1077,55 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       reverseConvert(db, e);
       if (!rejects(e, 'repair')) throw new Error('move on active=0 piece not rejected');
       return 'repair round-trip nets 0, damage -gross, sold/missing/damaged-back/inactive rejected';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('inventory: scoped audit reconcile separates missing from unexpected (sold scan never missing)', () => {
+    const itemId = mk(`SM-AR-${run}`, `Smoke Reconcile ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 9000000, 9000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      const d = (gross: number) => ({
+        itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0,
+        wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0,
+      });
+      const { pieceIds } = convertLot(db, { lotId, pieces: [d(1_000_000), d(1_000_000), d(1_000_000), d(1_000_000), d(500_000)] });
+      const [a, b, c, e, sold] = pieceIds;
+      db.prepare(`UPDATE pieces SET status = 'sold' WHERE id = ?`).run(sold);
+      const tag = (id: number) => (db.prepare('SELECT tag_code FROM pieces WHERE id = ?').get(id) as any).tag_code as string;
+      const ledN = () => (db.prepare('SELECT COUNT(*) n FROM stock_ledger WHERE item_id = ?').get(itemId) as any).n as number;
+      const n0 = ledN();
+
+      const r = auditReconcile(db, { seenTagCodes: [tag(a), tag(b), tag(c), tag(c), tag(sold)], scope: { kind: 'item', itemId } });
+      if (r.expectedCount !== 4) throw new Error(`expectedCount ${r.expectedCount}, expected 4`);
+      if (r.scannedCount !== 4) throw new Error(`scannedCount ${r.scannedCount}, expected 4 (dupe scan counted once)`);
+      if (r.missing.length !== 1 || r.missing[0].id !== e || r.missing[0].tagCode !== tag(e)) throw new Error(`missing ${JSON.stringify(r.missing)}, expected only piece ${e}`);
+      if (r.unexpected.length !== 1 || r.unexpected[0].tagCode !== tag(sold) || r.unexpected[0].status !== 'sold') throw new Error(`unexpected ${JSON.stringify(r.unexpected)}`);
+
+      // unknown tag + category scope (other gold items in the real DB may add to counts, so assert only on this run's data)
+      const r2 = auditReconcile(db, { seenTagCodes: [`NOPE-${run}`], scope: { kind: 'item', itemId } });
+      if (r2.expectedCount !== 4 || r2.missing.length !== 4 || r2.unexpected.length !== 1 || r2.unexpected[0].status !== 'unknown') throw new Error(`unknown-tag reconcile ${JSON.stringify(r2)}`);
+      const rc = auditReconcile(db, { seenTagCodes: [tag(a)], scope: { kind: 'category', category: 'gold' } });
+      if (!rc.missing.some((p) => p.id === b) || rc.missing.some((p) => p.id === a || p.id === sold)) throw new Error('category scope missing wrong');
+      const rs = auditReconcile(db, { seenTagCodes: [tag(a)], scope: { kind: 'category', category: 'silver' } });
+      if (rs.missing.some((p) => p.itemId === itemId) || rs.unexpected.length !== 1) throw new Error('silver scope should treat gold piece as unexpected');
+
+      let badSold = false;
+      try { auditConfirmMissing(db, [sold]); } catch { badSold = true; }
+      if (!badSold) throw new Error('auditConfirmMissing accepted a sold piece');
+      const statuses = db.prepare('SELECT status FROM pieces WHERE item_id = ? ORDER BY id').all(itemId).map((x: any) => x.status).join(',');
+      if (statuses !== 'in_stock,in_stock,in_stock,in_stock,sold' || ledN() !== n0) throw new Error('reconcile was not read-only');
+      return 'expected 4, scanned 4 distinct, missing = 1 unscanned in_stock, sold scan -> unexpected (never missing), unknown tag, category scopes, read-only';
     } finally {
       db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
       db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);

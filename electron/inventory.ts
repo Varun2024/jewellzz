@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { fineWeightUg } from '../shared/purity';
-import type { PurchaseBillInput, ConvertInput, MoveStatusInput, AuditInput, Piece } from '../shared/inventory';
+import type { PurchaseBillInput, ConvertInput, MoveStatusInput, AuditInput, AuditReconcileInput, AuditReconcileResult, Piece } from '../shared/inventory';
 import { camelize } from './mappers';
 import { tagCode } from './tagcode';
 
@@ -198,6 +198,29 @@ export function auditRun(db: Database.Database, input: AuditInput): { missing: P
   const seen = new Set(input.seenTagCodes);
   const rows = db.prepare(`SELECT * FROM pieces WHERE status = 'in_stock' AND active = 1 ORDER BY id`).all();
   return { missing: rows.map((r) => camelize<Piece>(r)).filter((p) => !seen.has(p.tagCode)) };
+}
+
+// Scoped reconcile (read-only). Expected = in_stock AND active pieces in scope (same predicate as auditRun).
+// missing = expected - scanned; unexpected = scanned - expected, tagged with the piece's status ('unknown' if no such tag).
+// A sold/repair/damaged/inactive piece that gets scanned is therefore 'unexpected', never 'missing'.
+export function auditReconcile(db: Database.Database, input: AuditReconcileInput): AuditReconcileResult {
+  const { scope } = input;
+  const where = scope.kind === 'item' ? 'AND p.item_id = ?' : scope.kind === 'category' ? 'AND i.category = ?' : '';
+  const args = scope.kind === 'item' ? [scope.itemId] : scope.kind === 'category' ? [scope.category] : [];
+  const expected = db.prepare(
+    `SELECT p.* FROM pieces p JOIN items i ON i.id = p.item_id WHERE p.status = 'in_stock' AND p.active = 1 ${where} ORDER BY p.id`,
+  ).all(...args).map((r) => camelize<Piece>(r));
+  const seen = new Set(input.seenTagCodes);
+  const expectedTags = new Set(expected.map((p) => p.tagCode));
+  const unexpected = [...seen]
+    .filter((t) => !expectedTags.has(t))
+    .map((tagCode) => ({ tagCode, status: pieceByTag(db, tagCode)?.status ?? 'unknown' }));
+  return {
+    expectedCount: expected.length,
+    scannedCount: seen.size,
+    missing: expected.filter((p) => !seen.has(p.tagCode)),
+    unexpected,
+  };
 }
 
 // Confirm missing: all-or-nothing. Any ineligible id (not in_stock+active, unknown, or duplicated) throws and
