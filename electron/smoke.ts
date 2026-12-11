@@ -1331,16 +1331,17 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       const dt = db.prepare('SELECT doc_type FROM purchase_bills WHERE id = ?').get(r.billId) as any;
       chk('doc_type', dt.doc_type, 'challan');
       const p = partyPots(db, pid);
-      chk('goldFineUg', p.goldFineUg, fineWeightUg(82_400_000 - 50_000_000, 'gold', '22k'));
-      chk('silverFineUg', p.silverFineUg, fineWeightUg(120_000_000, 'silver', '999'));
-      chk('cashPaise', p.cashPaise, 4_378_800);
+      chk('goldFineUg', p.goldFineUg, fineWeightUg(-(82_400_000 - 50_000_000), 'gold', '22k'));
+      chk('silverFineUg', p.silverFineUg, fineWeightUg(-120_000_000, 'silver', '999'));
+      chk('cashPaise', p.cashPaise, -4_378_800);
       if (p.goldFineUg === p.silverFineUg) throw new Error('gold and silver pots were summed');
-      // shop mirrors: metal debit-credit nets match party gross per metal; cash mirrors party cash
+      // shop ledgers = physical movement: received metal is debit, metalGiven credit; unpaid making writes NO cash row
       const mm = db.prepare(`SELECT category, COALESCE(SUM(debit_ug - credit_ug),0) n FROM metal_ledger WHERE ref_type='receive' AND ref_id = ? GROUP BY category`).all(r.billId) as any[];
       chk('metal_ledger gold net', mm.find((x) => x.category === 'gold')?.n, 32_400_000);
       chk('metal_ledger silver net', mm.find((x) => x.category === 'silver')?.n, 120_000_000);
       const cm = db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE ref_type='receive' AND ref_id = ?`).get(r.billId) as any;
-      chk('cash_ledger net', cm.n, 4_378_800);
+      chk('cash_ledger net (no cash moved)', cm.n, 0);
+      chk('cash_ledger rows', (db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE ref_type='receive' AND ref_id = ?`).get(r.billId) as any).c, 0);
 
       // µg conservation: convert 3 pieces from the gold lot, reverse one
       const goldLot = r.lotIds[0];
@@ -1371,6 +1372,43 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(pid);
       db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
       db.prepare('DELETE FROM items WHERE id IN (?, ?)').run(gItem, sItem);
+    }
+  });
+
+  await step('receive: failure mid-bill rolls back everything', () => {
+    const gItem = mk(`SM-RF-G-${run}`, `Smoke RecvFail Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke RecvFail ${run}`) as any).id);
+    const cnt = (sql: string, ...a: any[]) => (db.prepare(sql).get(...a) as any).c as number;
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      let threw = false;
+      try {
+        postReceive(db, {
+          partyId: pid, billNo: `RF-${run}`, docType: 'challan', billDate: now,
+          lines: [
+            { itemId: gItem, stamp: '22k', receivedWtUg: 10_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 100_000 },
+            { itemId: gItem, stamp: 'bogus', receivedWtUg: 5_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 0 },
+          ],
+          settlement: { metalGiven: [{ category: 'gold', stamp: '22k', grossUg: 1_000_000 }], cashPaidPaise: 5_000, method: 'cash', includeMetal: true },
+        });
+      } catch { threw = true; }
+      if (!threw) throw new Error('invalid stamp did not throw');
+      const left = [
+        cnt('SELECT COUNT(*) c FROM purchase_bills WHERE party_id = ?', pid),
+        cnt('SELECT COUNT(*) c FROM stock_lots WHERE item_id = ?', gItem),
+        cnt('SELECT COUNT(*) c FROM stock_ledger WHERE item_id = ?', gItem),
+        cnt('SELECT COUNT(*) c FROM party_ledger WHERE party_id = ?', pid),
+        cnt('SELECT COUNT(*) c FROM metal_ledger WHERE party_id = ?', pid),
+        cnt('SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ?', pid),
+        cnt(`SELECT COUNT(*) c FROM audit_log WHERE entity = 'receive_bill' AND after LIKE ?`, `%RF-${run}%`),
+      ];
+      if (left.some((n) => n !== 0)) throw new Error(`rows leaked after rollback: ${left.join(',')}`);
+      return 'all 7 tables empty after failed bill';
+    } finally {
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(gItem);
     }
   });
 

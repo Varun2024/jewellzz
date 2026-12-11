@@ -4,7 +4,8 @@ import type { ReceiveInput } from '../shared/receive';
 
 // Unified non-GST Receive: lots + party/metal/cash ledger legs in ONE txn, append-only.
 // party_ledger metal is GROSS µg per category|stamp (fine is derived by partyPots, never stored).
-// debit = party owes shop, credit = shop owes party. Each leg is mirrored into the shop metal/cash ledger.
+// party_ledger: credit = shop owes party, debit = party owes shop (matches postPurchase). Shop metal_ledger/cash_ledger
+// record physical movement only, so they move opposite to the party side on a receive.
 export function postReceive(
   db: Database.Database,
   input: ReceiveInput,
@@ -39,19 +40,13 @@ export function postReceive(
       `INSERT INTO cash_ledger (ref_type, ref_id, party_id, debit_paise, credit_paise, note)
        VALUES ('receive', ?, ?, ?, ?, ?)`,
     );
-    // direction: 'debit' = party owes shop (metal into shop / cash owed), 'credit' = shop owes party.
-    const metalLeg = (category: string, stamp: string, ug: number, dir: 'debit' | 'credit') => {
-      const d = dir === 'debit' ? ug : 0;
-      const c = dir === 'credit' ? ug : 0;
-      insParty.run(input.partyId, billId, 'metal', category, stamp, d, c, note);
-      insMetal.run(billId, input.partyId, category, stamp, d, c, note);
-    };
-    const cashLeg = (paise: number, dir: 'debit' | 'credit') => {
-      const d = dir === 'debit' ? paise : 0;
-      const c = dir === 'credit' ? paise : 0;
-      insParty.run(input.partyId, billId, 'cash', null, null, d, c, note);
-      insCash.run(billId, input.partyId, d, c, note);
-    };
+    // party_ledger tracks the obligation (credit = shop owes party, debit = party owes shop; same as postPurchase).
+    // metal_ledger / cash_ledger track physical movement (metal_ledger debit = metal into shop; cash_ledger credit = cash out).
+    const partyLeg = (kind: 'metal' | 'cash', category: string | null, stamp: string | null, amt: number, dir: 'debit' | 'credit') =>
+      insParty.run(input.partyId, billId, kind, category, stamp, dir === 'debit' ? amt : 0, dir === 'credit' ? amt : 0, note);
+    const metalMove = (category: string, stamp: string, ug: number, dir: 'in' | 'out') =>
+      insMetal.run(billId, input.partyId, category, stamp, dir === 'in' ? ug : 0, dir === 'out' ? ug : 0, note);
+    const cashOut = (paise: number) => insCash.run(billId, input.partyId, 0, paise, note);
 
     const lotIds: number[] = [];
     for (const l of input.lines) {
@@ -72,15 +67,24 @@ export function postReceive(
       lotIds.push(lotId);
 
       if (input.settlement.includeMetal && isMetal) {
-        metalLeg(item.category, stamp!, l.receivedWtUg - l.panniWtUg, 'debit');
+        const gross = l.receivedWtUg - l.panniWtUg;
+        metalMove(item.category, stamp!, gross, 'in');
+        partyLeg('metal', item.category, stamp!, gross, 'credit');
       }
-      if (l.makingPaise > 0) cashLeg(l.makingPaise, 'debit');
+      // unpaid making is an obligation only, not a cash movement: party_ledger only
+      if (l.makingPaise > 0) partyLeg('cash', null, null, l.makingPaise, 'credit');
     }
 
     if (input.settlement.includeMetal) {
-      for (const m of input.settlement.metalGiven) metalLeg(m.category, m.stamp, m.grossUg, 'credit');
+      for (const m of input.settlement.metalGiven) {
+        metalMove(m.category, m.stamp, m.grossUg, 'out');
+        partyLeg('metal', m.category, m.stamp, m.grossUg, 'debit');
+      }
     }
-    if (input.settlement.cashPaidPaise > 0) cashLeg(input.settlement.cashPaidPaise, 'credit');
+    if (input.settlement.cashPaidPaise > 0) {
+      cashOut(input.settlement.cashPaidPaise);
+      partyLeg('cash', null, null, input.settlement.cashPaidPaise, 'debit');
+    }
 
     db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'receive_bill', ?, 'post', NULL, ?)`)
       .run(actor, billId, JSON.stringify({ billNo: input.billNo, lotIds }));
