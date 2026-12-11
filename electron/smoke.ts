@@ -11,7 +11,7 @@ import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refini
 import { runBackupNow } from './backup';
 import { printSaleInvoice } from './print';
 import { writeCsvSales, writeCsvPurchases } from './export';
-import { partyPots } from './party-ledger';
+import { partyPots, postConversion, recordPayment } from './party-ledger';
 import { postReceive } from './receive';
 import { fineWeightUg } from '../shared/purity';
 import { computeGstr1, computeGstr3b, computeHsnSummary, writeGstr1Csv, writeGstr3bCsv, writeHsnCsv } from './gst';
@@ -1409,6 +1409,57 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     } finally {
       db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
       db.prepare('DELETE FROM items WHERE id = ?').run(gItem);
+    }
+  });
+
+  await step('party conversion + payment: party_ledger-only convert; payment debits obligation and moves real cash', () => {
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke Convert ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const cnt = (t: string) => (db.prepare(`SELECT COUNT(*) c FROM ${t} WHERE party_id = ?`).get(pid) as any).c as number;
+    try {
+      const ins = db.prepare(
+        `INSERT INTO party_ledger (party_id, ref_type, kind, category, stamp, debit, credit) VALUES (?, 'smoke', ?, ?, ?, ?, ?)`,
+      );
+      ins.run(pid, 'metal', 'gold', '22k', 0, 50_000_000);
+      ins.run(pid, 'cash', null, null, 0, 1_000_000);
+      let p = partyPots(db, pid);
+      chk('start goldFineUg', p.goldFineUg, fineWeightUg(-50_000_000, 'gold', '22k'));
+      chk('start cashPaise', p.cashPaise, -1_000_000);
+
+      const RATE = 700000;
+      const seeded = (db.prepare(`SELECT rate_paise_per_g r FROM metal_rates WHERE category='gold' AND stamp='22k' ORDER BY id DESC LIMIT 1`).get() as any).r as number;
+      if (seeded === RATE) throw new Error('seeded rate equals test rate; pick another literal');
+      const amount = Math.round(fineWeightUg(30_000_000, 'gold', '22k') * RATE / 1_000_000);
+      const mBefore = cnt('metal_ledger'), cBefore = cnt('cash_ledger');
+      postConversion(db, { partyId: pid, direction: 'metalToCash', category: 'gold', stamp: '22k', grossUg: 30_000_000, ratePaisePerG: RATE });
+      p = partyPots(db, pid);
+      chk('after convert goldFineUg', p.goldFineUg, fineWeightUg(-20_000_000, 'gold', '22k'));
+      chk('after convert cashPaise', p.cashPaise, -1_000_000 - amount);
+      chk('convert added no metal_ledger', cnt('metal_ledger'), mBefore);
+      chk('convert added no cash_ledger', cnt('cash_ledger'), cBefore);
+      const seededAmt = Math.round(fineWeightUg(30_000_000, 'gold', '22k') * seeded / 1_000_000);
+      if (p.cashPaise === -1_000_000 - seededAmt) throw new Error('conversion used the seeded rate, not the passed rate');
+
+      recordPayment(db, { partyId: pid, cashPaise: 1_000_000 });
+      p = partyPots(db, pid);
+      chk('after pay cashPaise', p.cashPaise, -amount);
+      const cr = db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ? AND ref_type = 'payment' AND credit_paise = 1000000 AND debit_paise = 0`).get(pid) as any;
+      chk('payment cash_ledger credit row', cr.c, 1);
+
+      recordPayment(db, { partyId: pid, cashPaise: 0, metal: { category: 'gold', stamp: '22k', grossUg: 20_000_000 } });
+      p = partyPots(db, pid);
+      chk('after metal pay goldFineUg', p.goldFineUg, 0);
+      const ml = db.prepare(`SELECT COUNT(*) c FROM metal_ledger WHERE party_id = ? AND ref_type = 'payment' AND credit_ug = 20000000 AND debit_ug = 0`).get(pid) as any;
+      chk('payment metal_ledger credit row', ml.c, 1);
+      return `amount ${amount}, cash ${p.cashPaise}, gold ${p.goldFineUg}`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ? AND action IN ('convert','payment')`).run(pid);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
     }
   });
 

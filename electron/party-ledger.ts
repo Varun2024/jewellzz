@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { fineWeightUg } from '../shared/purity';
-import type { PartyPots } from '../shared/party-ledger';
+import type { PartyPots, ConversionInput, PaymentInput } from '../shared/party-ledger';
 
 type Row = { kind: 'cash' | 'metal'; category: string | null; stamp: string | null; net: number };
 
@@ -31,4 +31,43 @@ export function partyPots(db: Database.Database, partyId: number): PartyPots {
     else pots.silverFineUg += fineUg;
   }
   return pots;
+}
+
+const PL_INSERT = `INSERT INTO party_ledger (party_id, ref_type, kind, category, stamp, debit, credit, note)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+const AUDIT_INSERT = `INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'party', ?, ?, NULL, ?)`;
+
+// Reclassifies value between a party's metal pot and cash pot at the caller's rate.
+// party_ledger ONLY: no physical movement, so no metal_ledger/cash_ledger rows.
+// ponytail: fixed debit/credit pair assumes a party the shop owes (supplier/karigar);
+// a receivable-direction party needs the opposite pair.
+export function postConversion(db: Database.Database, input: ConversionInput, actor = 'system'): void {
+  db.transaction(() => {
+    const amount = Math.round((fineWeightUg(input.grossUg, input.category, input.stamp) * input.ratePaisePerG) / 1_000_000);
+    const ins = db.prepare(PL_INSERT);
+    const note = `convert ${input.direction} @ ${input.ratePaisePerG}/g fine`;
+    const toCash = input.direction === 'metalToCash';
+    ins.run(input.partyId, 'convert', 'metal', input.category, input.stamp, toCash ? input.grossUg : 0, toCash ? 0 : input.grossUg, note);
+    ins.run(input.partyId, 'convert', 'cash', null, null, toCash ? 0 : amount, toCash ? amount : 0, note);
+    db.prepare(AUDIT_INSERT).run(actor, input.partyId, 'convert', JSON.stringify({ ...input, amountPaise: amount }));
+  })();
+}
+
+// Shop pays the party: debit reduces the shop-owes pot, and the real outflow hits the shop ledgers.
+export function recordPayment(db: Database.Database, input: PaymentInput, actor = 'system'): void {
+  db.transaction(() => {
+    const ins = db.prepare(PL_INSERT);
+    if (input.cashPaise > 0) {
+      ins.run(input.partyId, 'payment', 'cash', null, null, input.cashPaise, 0, 'payment');
+      db.prepare(`INSERT INTO cash_ledger (ref_type, party_id, debit_paise, credit_paise, note) VALUES ('payment', ?, 0, ?, 'payment')`)
+        .run(input.partyId, input.cashPaise);
+    }
+    if (input.metal) {
+      const { category, stamp, grossUg } = input.metal;
+      ins.run(input.partyId, 'payment', 'metal', category, stamp, grossUg, 0, 'payment');
+      db.prepare(`INSERT INTO metal_ledger (ref_type, party_id, category, stamp, debit_ug, credit_ug, note) VALUES ('payment', ?, ?, ?, 0, ?, 'payment')`)
+        .run(input.partyId, category, stamp, grossUg);
+    }
+    db.prepare(AUDIT_INSERT).run(actor, input.partyId, 'payment', JSON.stringify(input));
+  })();
 }
