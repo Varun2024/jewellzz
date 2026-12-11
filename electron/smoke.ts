@@ -1424,6 +1424,44 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     }
   });
 
+  await step('receive: bank payment reduces party cash pot but writes NO cash_ledger row; cash does', () => {
+    const gItem = mk(`SM-RB-G-${run}`, `Smoke RecvBank Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`,
+    ).get(`Smoke RecvBank ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const drawer = (billId: number) => (db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE ref_type='receive' AND ref_id = ?`).get(billId) as any);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const post = (method: 'bank' | 'cash', billNo: string) => postReceive(db, {
+        partyId: pid, billNo, docType: 'challan', billDate: now,
+        lines: [{ itemId: gItem, stamp: '22k', receivedWtUg: 10_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 100_000 }],
+        settlement: { metalGiven: [], cashPaidPaise: 30_000, method, includeMetal: true },
+      });
+      const before = partyPots(db, pid).cashPaise;
+      const b = post('bank', `RB-${run}`);
+      chk('bank: party cash pot moved by -making+paid', partyPots(db, pid).cashPaise - before, -100_000 + 30_000);
+      chk('bank: cash_ledger rows', drawer(b.billId).c, 0);
+      const mid = partyPots(db, pid).cashPaise;
+      const c = post('cash', `RC2-${run}`);
+      chk('cash: party cash pot moved by -making+paid', partyPots(db, pid).cashPaise - mid, -100_000 + 30_000);
+      chk('cash: cash_ledger rows', drawer(c.billId).c, 1);
+      chk('cash: drawer credit (cash out)', drawer(c.billId).n, -30_000);
+      return 'bank: 0 drawer rows, cash: 1 drawer row, party pot moves for both';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(gItem);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(gItem);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(gItem);
+      db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(gItem);
+    }
+  });
+
   await step('receive: failure mid-bill rolls back everything', () => {
     const gItem = mk(`SM-RF-G-${run}`, `Smoke RecvFail Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
     const pid = Number((db.prepare(

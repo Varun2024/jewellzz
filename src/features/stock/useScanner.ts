@@ -24,7 +24,7 @@ export function feedKey(
     const fast = state.buf.length >= MIN_SCAN_LEN && ts - state.lastTs <= maxGapMs;
     return { state: EMPTY, code: fast ? state.buf : null };
   }
-  if (key.length !== 1) return { state, code: null }; // Shift, Tab, arrows…
+  if (key.length !== 1) return { state, code: null }; // Shift, Tab, arrows, etc.
   const continuing = state.buf.length > 0 && ts - state.lastTs <= maxGapMs;
   return { state: { buf: (continuing ? state.buf : '') + key, lastTs: ts }, code: null };
 }

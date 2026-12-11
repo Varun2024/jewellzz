@@ -49,7 +49,7 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
   const [method, setMethod] = useState<Method>('owing');
   const [given, setGiven] = useState<GivenDraft[]>([]);
   const [cashPaid, setCashPaid] = useState('');
-  const [includeMetal, setIncludeMetal] = useState(true);
+  const [includeMetalPref, setIncludeMetal] = useState(true);
   const [seq, setSeq] = useState(2);
   const [itemRev, setItemRev] = useState(0);
 
@@ -68,6 +68,10 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
     setGiven((gs) => gs.map((g) => (g.key === key ? { ...g, ...patch } : g)));
 
   const netOf = (l: LineDraft) => toUg(l.gross) - toUg(l.less);
+
+  // Metal on the bill (or paying in metal) must always record its obligation: lock includeMetal on.
+  const metalLocked = method === 'metal' || lines.some((l) => !!l.item && isMetal(l.item.category));
+  const includeMetal = metalLocked || includeMetalPref;
 
   // Bill totals, display only (backend derives its own).
   const totals = useMemo(() => {
@@ -262,8 +266,8 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
               {(method === 'cash' || method === 'bank') && <><span style={mute}>Paid now</span><span>{fmtPaise(totals.cash)}</span></>}
             </div>
             <label style={{ ...mute, display: 'flex', gap: 'var(--s2)', alignItems: 'center', margin: 'var(--s3) 0' }}>
-              <input type="checkbox" checked={includeMetal} onChange={(e) => setIncludeMetal(e.target.checked)} />
-              include metal in this transaction
+              <input type="checkbox" checked={includeMetal} disabled={metalLocked} onChange={(e) => setIncludeMetal(e.target.checked)} />
+              include metal in this transaction{metalLocked ? ' (metal is tracked on this bill)' : ''}
             </label>
             <div style={label}>Balance after</div>
             {after ? <PotChips {...after} /> : <span style={mute}>Pick a party to preview.</span>}

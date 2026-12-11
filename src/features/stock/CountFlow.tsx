@@ -51,7 +51,8 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
   const confirm = useMutation<{ pieceIds: number[] }, { movedIds: number[] }>((p) => invoke(CH.auditConfirm, p));
 
   const addTag = useCallback((raw: string) => {
-    const tag = raw.trim();
+    // tag codes are generated uppercase (electron/tagcode.ts); normalize so a typed lowercase code still matches
+    const tag = raw.trim().toUpperCase();
     if (!tag || !scope) return;
     setDone(null);
     const dup = scannedRef.current.includes(tag);

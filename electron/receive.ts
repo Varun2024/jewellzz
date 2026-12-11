@@ -82,7 +82,8 @@ export function postReceive(
       }
     }
     if (input.settlement.cashPaidPaise > 0) {
-      cashOut(input.settlement.cashPaidPaise);
+      // only physical cash hits the drawer; bank/UPI reduces the obligation but writes no cash_ledger row (matches postPurchase)
+      if (input.settlement.method === 'cash') cashOut(input.settlement.cashPaidPaise);
       partyLeg('cash', null, null, input.settlement.cashPaidPaise, 'debit');
     }
 
