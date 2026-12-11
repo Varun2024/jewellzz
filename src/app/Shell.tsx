@@ -138,7 +138,7 @@ export function Shell({
   // Keyboard router — F2…F12 jump between screens; `/` focuses the search bar.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      const m = NAV.find((n) => n.shortcut === e.key);
+      const m = NAV.find((n) => n.shortcut === e.key && (!n.ownerOnly || me.role === 'owner'));
       if (m) { e.preventDefault(); setActive(m.key); }
       if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
         e.preventDefault();
@@ -147,7 +147,7 @@ export function Shell({
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [me.role]);
 
   const activeItem = NAV.find((n) => n.key === active);
 
@@ -274,7 +274,7 @@ export function Shell({
             <HintKey keys={['F2']} label="new sale" />
             <HintKey keys={['F9']} label="weigh &amp; print" />
             <HintKey keys={['/']} label="search" />
-            <HintKey keys={['F10']} label="seal the day" />
+            {me.role === 'owner' && <HintKey keys={['F10']} label="seal the day" />}
             <HintKey keys={['?']} label="all shortcuts" />
             <button
               onClick={dismissHint}
