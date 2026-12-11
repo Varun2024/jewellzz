@@ -11,6 +11,8 @@ import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refini
 import { runBackupNow } from './backup';
 import { printSaleInvoice } from './print';
 import { writeCsvSales, writeCsvPurchases } from './export';
+import { partyPots } from './party-ledger';
+import { fineWeightUg } from '../shared/purity';
 import { computeGstr1, computeGstr3b, computeHsnSummary, writeGstr1Csv, writeGstr3bCsv, writeHsnCsv } from './gst';
 
 // ponytail: one long script, each step wrapped in a step() helper.
@@ -1275,6 +1277,33 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
       db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('party pots: per-metal fine derived from gross, cash incl. opening', () => {
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role, opening_cash) VALUES (?, 'customer', 300000) RETURNING id`,
+    ).get(`Smoke Pots ${run}`) as any).id);
+    try {
+      const ins = db.prepare(
+        `INSERT INTO party_ledger (party_id, ref_type, kind, category, stamp, debit, credit) VALUES (?, 'smoke', ?, ?, ?, ?, ?)`,
+      );
+      ins.run(pid, 'metal', 'gold', '22k', 10_000_000, 0);
+      ins.run(pid, 'metal', 'gold', '22k', 0, 4_000_000);
+      ins.run(pid, 'metal', 'silver', '999', 100_000_000, 0);
+      ins.run(pid, 'cash', null, null, 500000, 0);
+      const p = partyPots(db, pid);
+      const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+      chk('goldFineUg', p.goldFineUg, fineWeightUg(6_000_000, 'gold', '22k'));
+      chk('silverFineUg', p.silverFineUg, fineWeightUg(100_000_000, 'silver', '999'));
+      chk('cashPaise', p.cashPaise, 800000);
+      if (p.goldFineUg === p.silverFineUg) throw new Error('gold and silver pots were summed');
+      const g = p.byStamp.find((b) => b.category === 'gold' && b.stamp === '22k');
+      chk('22k grossUg', g?.grossUg, 6_000_000);
+      return `gold ${p.goldFineUg} silver ${p.silverFineUg} cash ${p.cashPaise}`;
+    } finally {
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
     }
   });
 

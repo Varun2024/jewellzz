@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getDb } from '../db';
 import { CH, PartyInput, type Party } from '../../shared/ipc';
 import { camelize } from '../mappers';
+import { partyPots } from '../party-ledger';
 import { on, audit } from './_shared';
 
 export function register(ipc: IpcMain): void {
@@ -44,6 +45,10 @@ export function register(ipc: IpcMain): void {
       audit('party', p.id, 'update', before, row);
       return camelize<Party>(row);
     },
+  );
+
+  on(ipc, CH.partyPots, z.object({ partyId: z.number().int().positive() }), ({ partyId }) =>
+    partyPots(getDb(), partyId),
   );
 
   on(ipc, CH.partiesDelete, z.object({ id: z.number().int() }), ({ id }) => {
