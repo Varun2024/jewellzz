@@ -8,7 +8,9 @@ import { fmtFineGrams, fmtPaise, gramsToUg, rupeesToPaise } from '@/lib/format';
 import { Sheet, InlineAlert } from '@/components/ui';
 import { fineWeightUg, stampsFor } from '@shared/purity';
 import type { MetalRate } from '@shared/ipc';
-import type { ConversionInput, PaymentInput } from '@shared/party-ledger';
+import type { ConversionInput, PaymentInput, PartyPots } from '@shared/party-ledger';
+
+import { PotChips } from './PotChips';
 
 const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const;
 const mute = { color: 'var(--text-mute)', fontSize: 'var(--t-sm)' } as const;
@@ -34,6 +36,19 @@ function StampPick({ category, stamp, onCategory, onStamp }: {
   );
 }
 
+const NOT_PAYABLE = "This party owes the shop — settling a receivable isn't supported yet.";
+// Backend postConversion/recordPayment only post correctly against a pot the shop OWES (negative).
+const owed = (pots: PartyPots, c: Category) => (c === 'gold' ? pots.goldFineUg : pots.silverFineUg) < 0;
+
+function PotsNote({ pots, blocked }: { pots: PartyPots | undefined; blocked: string | null }) {
+  return (
+    <div style={{ marginBottom: 'var(--s2)' }}>
+      {pots && <PotChips goldFineUg={pots.goldFineUg} silverFineUg={pots.silverFineUg} cashPaise={pots.cashPaise} />}
+      {blocked && <div style={{ ...mute, color: 'var(--neg)', marginTop: 'var(--s1)' }}>{blocked}</div>}
+    </div>
+  );
+}
+
 /** Fine-metal rate (24K gold / 999 silver) in ₹/g as a string, or '' when none is set. */
 function marketRate(category: Category, rates: MetalRate[]): string {
   const stamp = category === 'gold' ? '24k' : '999';
@@ -41,7 +56,7 @@ function marketRate(category: Category, rates: MetalRate[]): string {
   return r ? String(r.ratePaisePerG / 100) : '';
 }
 
-export function PaymentForm({ partyId, onPosted }: { partyId: number; onPosted: () => void }) {
+export function PaymentForm({ partyId, pots, onPosted }: { partyId: number; pots: PartyPots | undefined; onPosted: () => void }) {
   const [cash, setCash] = useState('');
   const [withMetal, setWithMetal] = useState(false);
   const [category, setCategory] = useState<Category>('gold');
@@ -52,7 +67,10 @@ export function PaymentForm({ partyId, onPosted }: { partyId: number; onPosted: 
   const cashPaise = cash.trim() === '' ? 0 : num(cash) ? rupeesToPaise(num(cash)) : -1;
   const grossUg = num(gross) ? gramsToUg(num(gross)) : 0;
   const metalOk = !withMetal || (stampsFor(category).includes(stamp) && grossUg >= 1);
-  const valid = cashPaise >= 0 && metalOk && (cashPaise > 0 || (withMetal && grossUg >= 1));
+  const blocked = !pots ? 'Loading balances…'
+    : cashPaise > 0 && pots.cashPaise >= 0 ? NOT_PAYABLE
+    : withMetal && !owed(pots, category) ? NOT_PAYABLE : null;
+  const valid = !blocked && cashPaise >= 0 && metalOk && (cashPaise > 0 || (withMetal && grossUg >= 1));
 
   async function submit() {
     if (!valid) return;
@@ -71,6 +89,7 @@ export function PaymentForm({ partyId, onPosted }: { partyId: number; onPosted: 
   return (
     <Sheet title="Record payment — shop pays the party">
       {pay.error && <InlineAlert message={pay.error} onDismiss={pay.clearError} />}
+      <PotsNote pots={pots} blocked={blocked} />
       <div style={row}>
         <input className="input" aria-label="Cash paid ₹" inputMode="decimal" placeholder="cash ₹" value={cash}
           onChange={(e) => setCash(e.target.value)} style={{ ...mono, textAlign: 'right', width: 140 }} />
@@ -93,7 +112,7 @@ export function PaymentForm({ partyId, onPosted }: { partyId: number; onPosted: 
   );
 }
 
-export function ConversionForm({ partyId, onPosted }: { partyId: number; onPosted: () => void }) {
+export function ConversionForm({ partyId, pots, onPosted }: { partyId: number; pots: PartyPots | undefined; onPosted: () => void }) {
   const [direction, setDirection] = useState<ConversionInput['direction']>('metalToCash');
   const [category, setCategory] = useState<Category>('gold');
   const [stamp, setStamp] = useState('');
@@ -107,7 +126,11 @@ export function ConversionForm({ partyId, onPosted }: { partyId: number; onPoste
   const rateStr = rateEdit ?? market;
   const ratePaisePerG = num(rateStr) ? rupeesToPaise(num(rateStr)) : 0;
   const grossUg = num(gross) ? gramsToUg(num(gross)) : 0;
-  const valid = stampsFor(category).includes(stamp) && grossUg >= 1 && ratePaisePerG >= 1;
+  // metal -> cash draws down the metal pot; cash -> metal draws down the cash pot. Each must be one the shop owes.
+  const blocked = !pots ? 'Loading balances…'
+    : direction === 'metalToCash' ? (owed(pots, category) ? null : NOT_PAYABLE)
+    : pots.cashPaise < 0 ? null : NOT_PAYABLE;
+  const valid = !blocked && stampsFor(category).includes(stamp) && grossUg >= 1 && ratePaisePerG >= 1;
 
   // Display-only preview; the backend recomputes and persists the real amount from the posted rate.
   const fineUg = valid ? fineWeightUg(grossUg, category, stamp) : 0;
@@ -127,6 +150,7 @@ export function ConversionForm({ partyId, onPosted }: { partyId: number; onPoste
     <Sheet title="Convert metal ↔ cash — market rate, editable">
       {conv.error && <InlineAlert message={conv.error} onDismiss={conv.clearError} />}
       {rates.error && <InlineAlert message={rates.error} onDismiss={() => void rates.reload()} />}
+      <PotsNote pots={pots} blocked={blocked} />
       <div style={row}>
         <button className={direction === 'metalToCash' ? 'btn btn--primary' : 'btn'} aria-pressed={direction === 'metalToCash'}
           onClick={() => setDirection('metalToCash')}>metal → cash</button>

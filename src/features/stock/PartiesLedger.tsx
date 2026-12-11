@@ -35,8 +35,11 @@ const dateOf = (ts: number) => new Date(ts * 1000).toLocaleDateString('en-GB', {
 const label = (r: LedgerRow) =>
   `${r.refType}${r.kind === 'metal' ? ` — ${r.category} ${r.stamp}` : ''}${r.note ? ` · ${r.note}` : ''}`;
 
-function History({ rows }: { rows: LedgerRow[] }) {
-  if (rows.length === 0) return <Empty mark="ledger" title="No movements yet" />;
+const moneyText = (n: number) => `${n < 0 ? '−' : ''}${fmtPaise(Math.abs(n))}`;
+
+/** `opening` = cash pot minus the ledger's cash deltas (parties.opening_cash); ledgerParty's running cash balance starts at 0. */
+function History({ rows, opening }: { rows: LedgerRow[]; opening: number }) {
+  if (rows.length === 0 && opening === 0) return <Empty mark="ledger" title="No movements yet" />;
   return (
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--t-sm)' }}>
       <thead><tr>
@@ -56,11 +59,20 @@ function History({ rows }: { rows: LedgerRow[] }) {
               <td style={{ ...td, color: 'var(--text-mute)' }}>
                 {r.kind === 'metal'
                   ? `${r.category} ${r.stamp}: ${r.balance < 0 ? '−' : ''}${fmtFineGrams(Math.abs(fineOf(r, r.balance)))} g`
-                  : `${r.balance < 0 ? '−' : ''}${fmtPaise(Math.abs(r.balance))}`}
+                  : moneyText(r.balance + opening)}
               </td>
             </tr>
           );
         })}
+        {opening !== 0 && (
+          <tr>
+            <td style={{ ...td, textAlign: 'left' }}>—</td>
+            <td style={{ ...td, textAlign: 'left', fontFamily: 'inherit' }}>Opening balance</td>
+            <td style={td}><span style={mute}>—</span></td>
+            <td style={td}><Delta value={opening} text={fmtPaise(Math.abs(opening))} /></td>
+            <td style={{ ...td, color: 'var(--text-mute)' }}>{moneyText(opening)}</td>
+          </tr>
+        )}
       </tbody>
     </table>
   );
@@ -133,12 +145,14 @@ export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
                   onClick={() => setPanel(panel === 'conversion' ? null : 'conversion')}>Record conversion</button>
               </div>
             </Sheet>
-            {panel === 'payment' && <PaymentForm partyId={selected.id} onPosted={posted} />}
-            {panel === 'conversion' && <ConversionForm partyId={selected.id} onPosted={posted} />}
+            {panel === 'payment' && <PaymentForm partyId={selected.id} pots={pots} onPosted={posted} />}
+            {panel === 'conversion' && <ConversionForm partyId={selected.id} pots={pots} onPosted={posted} />}
             <Sheet title="Movements — newest first" flush>
               {history.loading && <Progress />}
               {history.error && <InlineAlert message={history.error} onDismiss={() => void history.reload()} />}
-              {history.data && <History rows={history.data} />}
+              {history.data && pots && (
+                <History rows={history.data} opening={pots.cashPaise - history.data.filter((r) => r.kind === 'cash').reduce((a, r) => a + r.debit - r.credit, 0)} />
+              )}
               <div style={{ ...mute, padding: 'var(--s3)' }}>
                 Append-only; reversal = contra row. <span style={{ color: 'var(--neg)' }}>Red</span> = we owe the party,{' '}
                 <span style={{ color: 'var(--pos)' }}>green</span> = party owes us. Gold and silver never net against cash.
