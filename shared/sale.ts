@@ -32,10 +32,18 @@ export const SalePaymentInput = z.discriminatedUnion('kind', [
     metalCategory: z.enum(['gold', 'silver']),
     metalStamp: z.string().min(1),
     metalWeightUg: z.number().int().min(0),
-    metalRatePaise: z.number().int().min(0), // per gram
+    metalRatePaise: z.number().int().min(0), // per gram of FINE metal when metalPurityBp is given, else per gram as weighed
+    // tested purity of this piece, basis points (8750 = 87.5%). Absent on older callers.
+    metalPurityBp: z.number().int().min(1).max(10_000).optional(),
   }),
 ]);
 export type SalePaymentInput = z.infer<typeof SalePaymentInput>;
+
+/** Value of one old-gold entry: weight × purity × fine rate (or weight × rate when no purity is given). */
+export function oldGoldValuePaise(weightUg: number, ratePaise: number, purityBp?: number): number {
+  const ug = purityBp === undefined ? weightUg : Math.round((weightUg * purityBp) / 10_000);
+  return Math.round((ug * ratePaise) / 1_000_000);
+}
 
 export const SaleInput = z.object({
   partyId: z.number().int(),
@@ -43,6 +51,10 @@ export const SaleInput = z.object({
   discountPaise: z.number().int().min(0).default(0),
   roundOffPaise: z.number().int().default(0),
   notes: z.string().default(''),
+  // true = the rates typed on the lines already include GST; the tax is worked back out of them
+  gstInclusive: z.boolean().optional(),
+  // Set when this bill is the corrected re-issue of a cancelled one.
+  replacesSaleId: z.number().int().positive().optional(),
   lines: z.array(SaleLineInput).min(1),
   payments: z.array(SalePaymentInput).default([]),
 });
