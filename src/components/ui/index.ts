@@ -8,3 +8,6 @@ export { Empty } from './Empty';
 export { Progress, Pill } from './Progress';
 export { Toaster, toast } from './toast';
 export { LoadingState, InlineAlert } from './Feedback';
+export { Picker } from './Picker';
+export type { PickOption } from './Picker';
+export { Modal } from './Modal';
