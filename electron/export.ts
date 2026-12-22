@@ -38,7 +38,7 @@ export function writeCsvSales(db: Database.Database, r: LedgerRange): { path: st
             s.discount_paise, s.round_off_paise, s.total_paise,
             s.paid_cash_paise, s.paid_bank_paise, s.old_gold_value_paise, s.balance_paise
      FROM sales s JOIN parties p ON p.id = s.party_id
-     ${where} ORDER BY s.ts`,
+     ${where ? `${where} AND` : 'WHERE'} s.cancelled_at IS NULL ORDER BY s.ts`,
   ).all(...args) as any[];
 
   const header = [
