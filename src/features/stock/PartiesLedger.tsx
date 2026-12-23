@@ -9,13 +9,15 @@ import { fmtFineGrams, fmtPaise } from '@/lib/format';
 import { fineWeightUg } from '@shared/purity';
 import type { Party } from '@shared/ipc';
 import type { PartyPots } from '@shared/party-ledger';
-import { PaymentForm, ConversionForm } from './PartyActions';
+import { PaymentForm, ConversionForm, DepositForm } from './PartyActions';
 
 interface LedgerRow {
   id: number; ts: number; refType: string; kind: 'cash' | 'metal';
   category: string | null; stamp: string | null; debit: number; credit: number; note: string | null; balance: number;
 }
-type Panel = 'payment' | 'conversion' | null;
+type Panel = 'payment' | 'conversion' | 'deposit' | null;
+// Which slice of the movements to show — gold / silver / cash are never netted together.
+type LedgerView = 'all' | 'gold' | 'silver' | 'cash';
 
 /** Signed delta, same direction as the pots: − = we owe more (red), + = we owe less (green). */
 function Delta({ value, text }: { value: number; text: string }) {
@@ -31,15 +33,21 @@ const moneyText = (n: number) => `${n < 0 ? '−' : ''}${fmtPaise(Math.abs(n))}`
 const oweTag = (v: number) => (v < 0 ? 'owe ' : '');
 
 /** `opening` = cash pot minus the ledger's cash deltas; ledgerParty's running cash balance starts at 0. */
-function History({ rows, opening }: { rows: LedgerRow[]; opening: number }) {
-  if (rows.length === 0 && opening === 0) return <div className="jz-state">No movements yet.</div>;
+function History({ rows, opening, view }: { rows: LedgerRow[]; opening: number; view: LedgerView }) {
+  // gold/silver/cash are separate ledgers — filter the blended movement list by view.
+  const filtered = view === 'all' ? rows
+    : view === 'cash' ? rows.filter((r) => r.kind === 'cash')
+    : rows.filter((r) => r.kind === 'metal' && r.category === view);
+  // The opening cash balance only belongs in the cash and all views.
+  const showOpening = (view === 'all' || view === 'cash') ? opening : 0;
+  if (filtered.length === 0 && showOpening === 0) return <div className="jz-state">No movements in this ledger.</div>;
   return (
     <table className="lg">
       <thead><tr>
-        <th>date</th><th>movement</th><th>gold Δ (g)</th><th>cash Δ</th><th>balance</th>
+        <th>date</th><th>movement</th><th>metal Δ (fine g)</th><th>cash Δ</th><th>balance</th>
       </tr></thead>
       <tbody>
-        {[...rows].reverse().map((r) => {
+        {[...filtered].reverse().map((r) => {
           const net = r.debit - r.credit;
           const fine = r.kind === 'metal' ? fineOf(r, net) : 0;
           return (
@@ -56,13 +64,13 @@ function History({ rows, opening }: { rows: LedgerRow[]; opening: number }) {
             </tr>
           );
         })}
-        {opening !== 0 && (
+        {showOpening !== 0 && (
           <tr>
             <td>—</td>
             <td className="w">Opening balance</td>
             <td><span style={{ color: 'var(--mut)' }}>—</span></td>
-            <td><Delta value={opening} text={fmtPaise(Math.abs(opening))} /></td>
-            <td className="runbal">{moneyText(opening)}</td>
+            <td><Delta value={showOpening} text={fmtPaise(Math.abs(showOpening))} /></td>
+            <td className="runbal">{moneyText(showOpening)}</td>
           </tr>
         )}
       </tbody>
@@ -86,6 +94,7 @@ export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
   const [partyId, setPartyId] = useState<number | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [query, setQuery] = useState('');
+  const [view, setView] = useState<LedgerView>('all');
 
   const parties = useAsync<Party[]>(() => invoke(CH.partiesList), []);
   const potsAll = useAsync<Record<number, PartyPots>>(async () => {
@@ -163,20 +172,42 @@ export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
 
                 <div className="acts">
                   <button className="act" onClick={onNewBill}>＋ New bill (receive)</button>
+                  <button className={`act${panel === 'deposit' ? ' on' : ''}`} aria-pressed={panel === 'deposit'}
+                    onClick={() => setPanel(panel === 'deposit' ? null : 'deposit')}>Record deposit</button>
                   <button className={`act${panel === 'payment' ? ' on' : ''}`} aria-pressed={panel === 'payment'}
                     onClick={() => setPanel(panel === 'payment' ? null : 'payment')}>Record payment</button>
                   <button className={`act${panel === 'conversion' ? ' on' : ''}`} aria-pressed={panel === 'conversion'}
                     onClick={() => setPanel(panel === 'conversion' ? null : 'conversion')}>Record conversion</button>
                 </div>
 
+                {panel === 'deposit' && <DepositForm partyId={selected.id} onPosted={posted} />}
                 {panel === 'payment' && <PaymentForm partyId={selected.id} pots={pots} onPosted={posted} />}
                 {panel === 'conversion' && <ConversionForm partyId={selected.id} pots={pots} onPosted={posted} />}
 
                 <div className="led">
-                  <div className="ledhead"><span>Movements — newest first</span><span>append-only · reversal = contra row</span></div>
+                  <div className="ledhead">
+                    <span style={{ display: 'inline-flex', gap: 4 }}>
+                      Movements —
+                      {(['all', 'gold', 'silver', 'cash'] as LedgerView[]).map((v) => (
+                        <button
+                          key={v}
+                          onClick={() => setView(v)}
+                          aria-pressed={view === v}
+                          style={{
+                            border: '1px solid var(--line, var(--border))',
+                            background: view === v ? 'var(--accent, #B8892E)' : 'transparent',
+                            color: view === v ? '#fff' : 'inherit',
+                            borderRadius: 6, padding: '1px 8px', font: 'inherit', fontSize: 12,
+                            cursor: 'pointer', textTransform: 'capitalize',
+                          }}
+                        >{v}</button>
+                      ))}
+                    </span>
+                    <span>append-only · reversal = contra row</span>
+                  </div>
                   {history.loading && <div className="jz-state">Loading…</div>}
                   {history.error && <div className="jz-alert">{history.error}</div>}
-                  {history.data && pots && <History rows={history.data} opening={opening} />}
+                  {history.data && pots && <History rows={history.data} opening={opening} view={view} />}
                 </div>
                 <div className="pnote">
                   Red = we owe the party · green = reduces what we owe. Gold and silver never net against cash.

@@ -78,8 +78,9 @@ export function convertLot(db: Database.Database, input: ConvertInput, actor = '
       `INSERT INTO pieces (item_id, source_lot_id, tag_code, kind, qty, stamp, gross_wt_ug, less_wt_ug, net_wt_ug,
                            panni_wt_ug, fine_wt_ug, labour_mode, labour_purchase_value, labour_sale_value,
                            wastage_mode, wastage_purchase_value, wastage_sale_value, purchase_date, purchase_bhav_paise,
+                           stone_wt_ug, stone_rate_paise, stone_sale_rate_paise, stone_shape, stone_colour, stone_clarity,
                            status, active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_stock', 1)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_stock', 1)`,
     );
     const insLedger = db.prepare(
       `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
@@ -111,6 +112,8 @@ export function convertLot(db: Database.Database, input: ConvertInput, actor = '
           lot.item_id, lot.id, code, p.kind, p.qty, stamp, p.grossWtUg, p.lessWtUg, p.netWtUg, p.panniWtUg, fine,
           p.labourMode, p.labourPurchaseValue, p.labourSaleValue, p.wastageMode, p.wastagePurchaseValue,
           p.wastageSaleValue, lot.purchase_date, lot.purchase_bhav_paise,
+          p.stoneWtUg ?? 0, p.stoneRatePaise ?? 0, p.stoneSaleRatePaise ?? 0,
+          p.stoneShape?.trim() || null, p.stoneColour?.trim() || null, p.stoneClarity?.trim() || null,
         ).lastInsertRowid,
       );
       insLedger.run(actor, lot.item_id, null, pieceId, lot.id, p.grossWtUg, p.qty, `tag ${code}`);
@@ -248,6 +251,39 @@ export function auditConfirmMissing(db: Database.Database, pieceIds: number[], a
       upd.run(id);
       led.run(actor, p.item_id, id, id, -p.gross_wt_ug, -p.qty, `${p.tag_code} audit missing`);
       log.run(actor, id, JSON.stringify({ status: 'in_stock' }), JSON.stringify({ status: 'missing' }));
+      movedIds.push(id);
+    }
+    return { movedIds };
+  })();
+}
+
+// Undo an audit "missing" mark: move pieces back in_stock and append a contra
+// stock_ledger row (never edit/delete the original). All-or-nothing: only a
+// piece currently status='missing' can be recovered, else the whole txn rolls
+// back. The symmetric inverse of auditConfirmMissing.
+export function auditUndoMissing(db: Database.Database, pieceIds: number[], actor = 'system'): { movedIds: number[] } {
+  return db.transaction(() => {
+    const get = db.prepare('SELECT * FROM pieces WHERE id = ?');
+    const upd = db.prepare(
+      `UPDATE pieces SET status = 'in_stock', status_ref_type = NULL, status_ref_id = NULL, updated_at = unixepoch() WHERE id = ?`,
+    );
+    const led = db.prepare(
+      `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+       VALUES (?, ?, NULL, ?, 'audit_found', ?, ?, ?, ?)`,
+    );
+    const log = db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'piece', ?, 'audit_found', ?, ?)`);
+    const movedIds: number[] = [];
+    for (const id of pieceIds) {
+      const p = get.get(id) as
+        | { id: number; item_id: number; tag_code: string; status: string; active: number; gross_wt_ug: number; qty: number }
+        | undefined;
+      if (!p) throw new Error(`piece ${id} not found`);
+      if (p.status !== 'missing') {
+        throw new Error(`piece ${p.tag_code} is not missing (status ${p.status}) — cannot undo`);
+      }
+      upd.run(id);
+      led.run(actor, p.item_id, id, id, p.gross_wt_ug, p.qty, `${p.tag_code} audit found`);
+      log.run(actor, id, JSON.stringify({ status: 'missing' }), JSON.stringify({ status: 'in_stock' }));
       movedIds.push(id);
     }
     return { movedIds };

@@ -200,7 +200,7 @@ export function Shell({
 
         <div className="app-side-foot">
           <div className="estd">Est. 2026</div>
-          <div className="ver">v0.0.1 · offline</div>
+          <div className="ver">v0.1.1 · offline</div>
         </div>
       </aside>
 

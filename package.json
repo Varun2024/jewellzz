@@ -1,6 +1,6 @@
 {
   "name": "jewelzz",
-  "version": "0.0.1",
+  "version": "0.1.1",
   "private": true,
   "description": "Offline jewellery shop management",
   "main": "dist-electron/electron/main.js",
@@ -53,6 +53,7 @@
       "**/better-sqlite3/**"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         { "target": "nsis", "arch": ["x64"] },
         { "target": "portable", "arch": ["x64"] }

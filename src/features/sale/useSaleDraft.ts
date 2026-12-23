@@ -22,6 +22,8 @@ export type DraftLine = {
   wastageMode: ChargeModeT;
   wastageValue: number;
   gstPct: number;
+  stoneValue: number;          // ₹ — value of a stone carried by a tagged piece; 0 when none
+  hasStone?: boolean;          // the scanned piece carries a stone → show its editable value on the line
   pieceId?: number;            // set only by tag-scan; carried into the payload so postSale flips the piece to sold
 };
 
@@ -56,6 +58,7 @@ export function makeDraftLine(it: Item, rates?: RateMap): DraftLine {
     wastageMode: it.wastageMode,
     wastageValue: it.wastageValue / 100,
     gstPct: it.gstBp / 100,
+    stoneValue: 0,
   };
 }
 
@@ -80,6 +83,7 @@ export function toLineInput(l: DraftLine): SaleLineInput {
     wastageMode: l.wastageMode,
     wastageValue,
     gstBp: Math.round(l.gstPct * 100),
+    ...(l.stoneValue > 0 ? { stonePaise: rupeesToPaise(l.stoneValue) } : {}),
     ...(l.pieceId !== undefined ? { pieceId: l.pieceId } : {}),
   };
 }
@@ -91,12 +95,13 @@ export function computeLineTotals(l: DraftLine, interstate: boolean) {
     Math.round((li.weightUg * li.ratePaise) / ugPerUnit(li.unit));
   const making = charge(li.makingMode, li.makingValue, metal, li.weightUg, li.qty);
   const wastage = charge(li.wastageMode, li.wastageValue, metal, li.weightUg, li.qty);
-  const taxable = metal + making + wastage;
+  const stone = li.stonePaise ?? 0;
+  const taxable = metal + making + wastage + stone;
   const gst = Math.round((taxable * li.gstBp) / 10000);
   const cgst = interstate ? 0 : Math.round(gst / 2);
   const sgst = interstate ? 0 : gst - cgst;
   const igst = interstate ? gst : 0;
-  return { metal, making, wastage, taxable, cgst, sgst, igst, total: taxable + cgst + sgst + igst };
+  return { metal, making, wastage, stone, taxable, cgst, sgst, igst, total: taxable + cgst + sgst + igst };
 }
 
 function charge(mode: string, value: number, metal: number, weightUg: number, qty: number): number {

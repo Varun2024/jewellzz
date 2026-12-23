@@ -157,6 +157,11 @@ export function SaleScreen() {
     const it = items.find((i) => i.id === piece!.itemId);
     if (!it) { setScanErr(`Item for ${piece.tagCode} not found`); return; }
     const base = makeDraftLine(it, rates);
+    // A stone carried by the piece: its value (carats × sale rate) is added to the line, still editable.
+    const stoneCt = piece.stoneWtUg / UG_PER_CARAT;
+    const stoneNote = piece.stoneWtUg > 0
+      ? ` · stone ${stoneCt} ct${[piece.stoneShape, piece.stoneColour, piece.stoneClarity].filter(Boolean).map((x) => ` ${x}`).join('')}`
+      : '';
     const line: DraftLine = {
       ...base,
       pieceId: piece.id,
@@ -166,7 +171,9 @@ export function SaleScreen() {
       makingValue: piece.labourSaleValue / 100,
       wastageMode: piece.wastageMode as DraftLine['wastageMode'],
       wastageValue: piece.wastageSaleValue / 100,
-      description: `${it.name} · ${piece.tagCode}`,
+      description: `${it.name} · ${piece.tagCode}${stoneNote}`,
+      hasStone: piece.stoneWtUg > 0,
+      stoneValue: Math.round((piece.stoneWtUg * piece.stoneSaleRatePaise) / UG_PER_CARAT) / 100,
     };
     setDraft((d) => ({ ...d, lines: [...d.lines, line] }));
     setScanQ('');
@@ -387,7 +394,15 @@ export function SaleScreen() {
                   {draft.lines.map((l, i) => {
                     const t = totals.perLine[i];
                     return (
-                      <tr key={l.key} className="row-enter">
+                      <tr
+                        key={l.key}
+                        className="row-enter"
+                        onKeyDown={(e) => {
+                          // Enter while editing a line = done with it; jump back
+                          // to the item box to add the next line.
+                          if (e.key === 'Enter') { e.preventDefault(); itemInputRef.current?.focus(); }
+                        }}
+                      >
                         <td>
                           <div>{l.description}</div>
                           <div style={{
@@ -397,6 +412,19 @@ export function SaleScreen() {
                           }}>
                             {l.category}{l.stamp ? ` · ${l.stamp}` : ''} · {l.unit}
                           </div>
+                          {l.hasStone && (
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>
+                              stone ₹
+                              <input
+                                className="input input--num"
+                                style={{ width: 92, height: 24 }}
+                                type="number" step="0.01" min="0"
+                                aria-label="Stone value rupees"
+                                value={l.stoneValue}
+                                onChange={(e) => updLine(l.key, { stoneValue: Number(e.target.value) || 0 })}
+                              />
+                            </label>
+                          )}
                         </td>
                         <td className="num">
                           <input

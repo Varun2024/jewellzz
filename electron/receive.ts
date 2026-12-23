@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { fineWeightUg } from '../shared/purity';
+import { fineWeightUg, wastageGrossUg } from '../shared/purity';
 import type { ReceiveInput } from '../shared/receive';
 
 // Unified non-GST Receive: lots + party/metal/cash ledger legs in ONE txn, append-only.
@@ -70,6 +70,14 @@ export function postReceive(
         const gross = l.receivedWtUg - l.panniWtUg;
         metalMove(item.category, stamp!, gross, 'in');
         partyLeg('metal', item.category, stamp!, gross, 'credit');
+        // Wastage is owed as metal, not cash: fine owed = net × (purity + wastage). It is an
+        // obligation only (no metal physically moved), so party_ledger only — as gross-equivalent
+        // of the same stamp, since party_ledger stores gross and partyPots derives fine.
+        const wastageBp = l.wastageBp ?? 0;
+        const wastage = wastageGrossUg(gross, item.category, stamp!, wastageBp);
+        if (wastage > 0) {
+          insParty.run(input.partyId, billId, 'metal', item.category, stamp, 0, wastage, `${note} · wastage ${wastageBp / 100}%`);
+        }
       }
       // unpaid making is an obligation only, not a cash movement: party_ledger only
       if (l.makingPaise > 0) partyLeg('cash', null, null, l.makingPaise, 'credit');

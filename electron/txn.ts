@@ -11,6 +11,7 @@ type LineComp = {
   metalPaise: number;
   makingPaise: number;
   wastagePaise: number;
+  stonePaise: number;
   taxablePaise: number;
   cgstPaise: number;
   sgstPaise: number;
@@ -29,7 +30,9 @@ export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: bo
   const making = 'makingMode' in l ? applyCharge(l.makingMode, l.makingValue, metal, l.weightUg, l.qty) : 0;
   const wastage = 'wastageMode' in l ? applyCharge(l.wastageMode, l.wastageValue, metal, l.weightUg, l.qty) : 0;
 
-  const taxable = metal + making + wastage;
+  const stone = 'stonePaise' in l ? l.stonePaise ?? 0 : 0;
+
+  const taxable = metal + making + wastage + stone;
   const gst = Math.round((taxable * l.gstBp) / GST_BP_DIV);
   const cgst = interstate ? 0 : Math.round(gst / 2);
   const sgst = interstate ? 0 : gst - cgst;
@@ -40,6 +43,7 @@ export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: bo
     metalPaise: metal,
     makingPaise: making,
     wastagePaise: wastage,
+    stonePaise: stone,
     taxablePaise: taxable,
     cgstPaise: cgst,
     sgstPaise: sgst,
@@ -108,9 +112,9 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
       `INSERT INTO sale_items (sale_id, item_id, description, category, unit, stamp, hsn,
                                qty, weight_ug, rate_paise,
                                making_mode, making_value, making_paise,
-                               wastage_mode, wastage_value, wastage_paise,
+                               wastage_mode, wastage_value, wastage_paise, stone_paise,
                                taxable_paise, gst_bp, cgst_paise, sgst_paise, igst_paise, total_paise)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const decStock = db.prepare(
       `UPDATE items SET stock_qty = stock_qty - ?, stock_wt_ug = stock_wt_ug - ?, updated_at = unixepoch()
        WHERE id = ?`);
@@ -123,7 +127,7 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
       insertLine.run(saleRow.id, l.itemId, l.description, l.category, l.unit, l.stamp, l.hsn,
         l.qty, l.weightUg, l.ratePaise,
         l.makingMode, l.makingValue, c.makingPaise,
-        l.wastageMode, l.wastageValue, c.wastagePaise,
+        l.wastageMode, l.wastageValue, c.wastagePaise, c.stonePaise,
         c.taxablePaise, l.gstBp, c.cgstPaise, c.sgstPaise, c.igstPaise, c.totalPaise);
       decStock.run(l.qty, l.weightUg, l.itemId);
       releaseSoldStock(db, l, saleRow.id, billNo);

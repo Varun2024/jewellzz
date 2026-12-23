@@ -5,9 +5,9 @@ import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtFineGrams, fmtPaise, gramsToUg, rupeesToPaise } from '@/lib/format';
-import { fineWeightUg, stampsFor } from '@shared/purity';
+import { fineWeightUg, purityFactorBp, stampsFor } from '@shared/purity';
 import type { MetalRate } from '@shared/ipc';
-import type { ConversionInput, PaymentInput, PartyPots } from '@shared/party-ledger';
+import type { ConversionInput, PaymentInput, DepositInput, PartyPots } from '@shared/party-ledger';
 
 type Category = 'gold' | 'silver';
 const num = (s: string) => (s.trim() !== '' && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : 0);
@@ -90,6 +90,82 @@ export function PaymentForm({ partyId, pots, onPosted }: { partyId: number; pots
         </button>
       </div>
       {blocked && <div className="blocked">{blocked}</div>}
+    </div>
+  );
+}
+
+export function DepositForm({ partyId, onPosted }: { partyId: number; onPosted: () => void }) {
+  const [kind, setKind] = useState<'metal' | 'cash'>('metal');
+  const [category, setCategory] = useState<Category>('gold');
+  const [stamp, setStamp] = useState('');
+  const [gross, setGross] = useState('');
+  const [cash, setCash] = useState('');
+  // null = untouched → show market rate; any edit is kept verbatim and posted.
+  const [rateEdit, setRateEdit] = useState<string | null>(null);
+  const rates = useAsync<MetalRate[]>(() => invoke(CH.ratesList), []);
+  const dep = useMutation<DepositInput, unknown>((p) => invoke(CH.partyDeposit, p));
+
+  const market = marketRate(category, rates.data ?? []);
+  const rateStr = rateEdit ?? market;
+  const ratePaisePerG = num(rateStr) ? rupeesToPaise(num(rateStr)) : 0;
+  const grossUg = num(gross) ? gramsToUg(num(gross)) : 0;
+  const cashPaise = num(cash) ? rupeesToPaise(num(cash)) : 0;
+  const stampOk = stampsFor(category).includes(stamp);
+  const valid = stampOk && ratePaisePerG >= 1 && (kind === 'metal' ? grossUg >= 1 : cashPaise >= 1);
+
+  // Display-only preview; the backend recomputes and persists from the posted rate.
+  const fineUg = !valid ? 0
+    : kind === 'metal' ? fineWeightUg(grossUg, category, stamp)
+    : Math.round((cashPaise * 1_000_000) / ratePaisePerG);
+  const creditPaise = kind === 'metal' ? (valid ? Math.round((fineUg * ratePaisePerG) / 1_000_000) : 0) : cashPaise;
+  const creditGrossUg = kind === 'cash' && valid ? Math.round((fineUg * 10_000) / purityFactorBp(category, stamp)) : 0;
+
+  async function submit() {
+    if (!valid) return;
+    const payload: DepositInput = kind === 'metal'
+      ? { partyId, category, stamp, ratePaisePerG, metalGrossUg: grossUg }
+      : { partyId, category, stamp, ratePaisePerG, cashPaise };
+    try {
+      await dep.run(payload);
+      setGross(''); setCash(''); setRateEdit(null);
+      onPosted();
+    } catch { /* surfaced via dep.error */ }
+  }
+
+  return (
+    <div className="composer">
+      <div className="ct">Record deposit · party hands over metal or cash · credited at today's rate, editable</div>
+      {dep.error && <div className="jz-alert">{dep.error}</div>}
+      {rates.error && <div className="jz-alert">{rates.error}</div>}
+      <div className="crow">
+        <span className="dir">
+          <button className={kind === 'metal' ? 'on' : ''} aria-pressed={kind === 'metal'}
+            onClick={() => setKind('metal')}>gave metal</button>
+          <button className={kind === 'cash' ? 'on' : ''} aria-pressed={kind === 'cash'}
+            onClick={() => setKind('cash')}>gave cash</button>
+        </span>
+        <StampPick category={category} stamp={stamp}
+          onCategory={(c) => { setCategory(c); setStamp(''); setRateEdit(null); }} onStamp={setStamp} />
+        {kind === 'metal'
+          ? <input aria-label="Gross grams given" inputMode="decimal" placeholder="gross g" value={gross} onChange={(e) => setGross(e.target.value)} style={{ width: 100 }} />
+          : <input aria-label="Cash given ₹" inputMode="decimal" placeholder="cash ₹" value={cash} onChange={(e) => setCash(e.target.value)} style={{ width: 120 }} />}
+        <span className="arrow">@ ₹/g fine ✎</span>
+        <input aria-label="Rate ₹ per gram of fine metal" inputMode="decimal" value={rateStr} onChange={(e) => setRateEdit(e.target.value)} style={{ width: 100 }} />
+        {rateEdit !== null && rateEdit !== market && (
+          <button className="dir" style={{ padding: '5px 10px', cursor: 'pointer' }} onClick={() => setRateEdit(null)}>reset</button>
+        )}
+        <span className="arrow">=</span>
+        <span className="res">
+          {!valid ? '—'
+            : kind === 'metal'
+              ? `credit ${fmtPaise(creditPaise)} · fine ${fmtFineGrams(fineUg)} g`
+              : `credit ${fmtFineGrams(fineUg)} g fine (${fmtFineGrams(creditGrossUg)} g gross)`}
+        </span>
+        <button className="post" disabled={!valid || dep.loading} onClick={() => void submit()}>
+          {dep.loading ? 'Posting…' : 'Post deposit'}
+        </button>
+      </div>
+      {!market && !rates.loading && <div className="blocked" style={{ color: 'var(--mut)' }}>No market rate set for this metal — enter the rate.</div>}
     </div>
   );
 }
