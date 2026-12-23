@@ -14,6 +14,7 @@ import { useScanner } from './useScanner';
 
 type Scope = AuditReconcileInput['scope'];
 type Reconciled = { key: string; result: AuditReconcileResult };
+interface MissingPiece { id: number; tagCode: string; stamp: string | null; grossWtUg: number; itemName: string; updatedAt: number }
 
 const SHOW_MISSING = 12;
 
@@ -50,6 +51,19 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
   const undo = useMutation<{ pieceIds: number[] }, { movedIds: number[] }>((p) => invoke(CH.auditUndo, p));
   // Pieces from the last "mark missing" action, offered for one-click undo.
   const [lastMarked, setLastMarked] = useState<number[]>([]);
+  // The missing bucket: pieces marked missing in any past count, so one found later can be returned to stock.
+  const [showMissing, setShowMissing] = useState(false);
+  const bucket = useAsync<MissingPiece[]>(() => invoke(CH.piecesMissing), [rev]);
+  const [foundMsg, setFoundMsg] = useState<string | null>(null);
+
+  async function markFound(p: MissingPiece) {
+    try {
+      await undo.run({ pieceIds: [p.id] });
+      setFoundMsg(`${p.tagCode} is back in stock.`);
+      setLastMarked((ids) => ids.filter((id) => id !== p.id));
+      setRev((n) => n + 1);
+    } catch { /* surfaced via undo.error */ }
+  }
 
   const addTag = useCallback((raw: string) => {
     // tag codes are generated uppercase (electron/tagcode.ts); normalize so a typed lowercase code still matches
@@ -132,7 +146,28 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
           </select>
           <div className="spacer" />
           {scope && <span className="meta">{fresh ? `${expected} piece(s) expected` : 'counting…'}</span>}
+          <button className="pull" style={{ margin: 0 }} aria-pressed={showMissing} onClick={() => { setShowMissing((v) => !v); setFoundMsg(null); }}>
+            {showMissing ? 'Hide missing' : `Missing pieces (${bucket.data?.length ?? 0})`}
+          </button>
         </div>
+
+        {showMissing && (
+          <div className="grp" style={{ padding: '12px 16px' }}>
+            <div className="gh miss"><span>Missing — found one later? Return it to stock</span><span>{bucket.data?.length ?? 0}</span></div>
+            {bucket.error && <div className="jz-alert">{bucket.error}</div>}
+            {bucket.data && bucket.data.length === 0 && <div style={{ color: 'var(--mut)', fontSize: 13 }}>Nothing is marked missing.</div>}
+            {(bucket.data ?? []).map((p) => (
+              <div className="cit pending" key={p.id}>
+                <span>{p.tagCode} · {p.itemName}</span>
+                <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>
+                  {p.stamp ?? ''} · {fmtGrams(p.grossWtUg, 3)} · since {new Date(p.updatedAt * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' })}
+                  <button className="pull" style={{ margin: 0 }} disabled={undo.loading} onClick={() => void markFound(p)}>Found</button>
+                </span>
+              </div>
+            ))}
+            {foundMsg && <div style={{ color: 'var(--mut)', fontSize: 13, marginTop: 8 }}>{foundMsg}</div>}
+          </div>
+        )}
 
         {!scope ? (
           <div className="jz-state" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>

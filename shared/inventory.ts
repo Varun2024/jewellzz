@@ -40,6 +40,13 @@ export const PieceDraft = z
     wastageMode: ChargeMode,
     wastagePurchaseValue: z.number().int().min(0),
     wastageSaleValue: z.number().int().min(0),
+    // Optional stone carried by the piece. Weight in µg (1 ct = 200,000 µg), rates in paise per carat.
+    stoneWtUg: Ug.min(0).optional(),
+    stoneRatePaise: z.number().int().min(0).optional(),
+    stoneSaleRatePaise: z.number().int().min(0).optional(),
+    stoneShape: z.string().max(40).optional(),
+    stoneColour: z.string().max(40).optional(),
+    stoneClarity: z.string().max(40).optional(),
   })
   .refine((v) => v.netWtUg === v.grossWtUg - v.lessWtUg, {
     message: 'net must equal gross - less',
@@ -97,6 +104,8 @@ export type Piece = {
   labourMode: string; labourPurchaseValue: number; labourSaleValue: number;
   wastageMode: string; wastagePurchaseValue: number; wastageSaleValue: number;
   purchaseDate: number; purchaseBhavPaise: number;
+  stoneWtUg: number; stoneRatePaise: number; stoneSaleRatePaise: number;
+  stoneShape: string | null; stoneColour: string | null; stoneClarity: string | null;
   status: 'in_stock' | 'sold' | 'repair' | 'damaged' | 'missing';
   statusRefType: string | null; statusRefId: number | null; active: number; createdAt: number; updatedAt: number;
 };

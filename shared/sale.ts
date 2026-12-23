@@ -16,6 +16,8 @@ export const SaleLineInput = z.object({
   wastageMode: ChargeMode,
   wastageValue: z.number().int().min(0).default(0),
   gstBp: z.number().int().min(0).max(10000).default(300),
+  // Value of a stone carried by the piece, added to the line's taxable amount (absent = none).
+  stonePaise: z.number().int().min(0).optional(),
   // tagged-piece line (pieceId) | bulk line off a lot (lotId) | legacy untagged (neither). Never both.
   pieceId: z.number().int().positive().optional(),
   lotId: z.number().int().positive().optional(),

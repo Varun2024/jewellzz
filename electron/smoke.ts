@@ -1576,6 +1576,74 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     }
   });
 
+  await step('stone on a piece: saved at tagging, its value is added to the sale line', () => {
+    const itemId = mk(`SM-ST-${run}`, `Smoke Stone ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const saleIds: number[] = [];
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date) VALUES (?, '22k', 5000000, 5000000, ?)`,
+      ).run(itemId, now).lastInsertRowid);
+      // 3 g ring carrying a 0.5 ct diamond: bought ₹30,000/ct, sells ₹40,000/ct
+      const { pieceIds } = convertLot(db, { lotId, pieces: [{
+        itemId, kind: 'single', qty: 1, stamp: '22k', grossWtUg: 3_000_000, lessWtUg: 0, netWtUg: 3_000_000, panniWtUg: 0,
+        labourMode: 'pct', labourPurchaseValue: 0, labourSaleValue: 0, wastageMode: 'pct', wastagePurchaseValue: 0, wastageSaleValue: 0,
+        stoneWtUg: 100_000, stoneRatePaise: 3_000_000, stoneSaleRatePaise: 4_000_000,
+        stoneShape: 'round', stoneColour: 'F', stoneClarity: 'VS1',
+      }] });
+      const pc = db.prepare('SELECT * FROM pieces WHERE id = ?').get(pieceIds[0]) as any;
+      chk('stone weight saved', pc.stone_wt_ug, 100_000);
+      chk('stone sale rate saved', pc.stone_sale_rate_paise, 4_000_000);
+      chk('stone grading saved', `${pc.stone_shape}/${pc.stone_colour}/${pc.stone_clarity}`, 'round/F/VS1');
+      // a piece without a stone stays clean
+      const plain = convertLot(db, { lotId, pieces: [{
+        itemId, kind: 'single', qty: 1, stamp: '22k', grossWtUg: 1_000_000, lessWtUg: 0, netWtUg: 1_000_000, panniWtUg: 0,
+        labourMode: 'pct', labourPurchaseValue: 0, labourSaleValue: 0, wastageMode: 'pct', wastagePurchaseValue: 0, wastageSaleValue: 0,
+      }] });
+      const pl = db.prepare('SELECT stone_wt_ug, stone_shape FROM pieces WHERE id = ?').get(plain.pieceIds[0]) as any;
+      chk('no-stone piece weight', pl.stone_wt_ug, 0);
+      chk('no-stone piece shape', pl.stone_shape, null);
+
+      // sell: 3 g @ ₹6000 = ₹18,000 metal + 0.5 ct @ ₹40,000 = ₹20,000 stone → taxable ₹38,000, GST 3% ₹1,140
+      const stonePaise = Math.round((pc.stone_wt_ug * pc.stone_sale_rate_paise) / 200_000);
+      chk('stone value', stonePaise, 2_000_000);
+      const res = postSale(db, {
+        partyId: customerId, notes: 'smoke stone', discountPaise: 0, roundOffPaise: 0,
+        lines: [{
+          itemId, description: 'stone ring', category: 'gold', unit: 'gms', stamp: '22k', hsn: '7113',
+          qty: 1, weightUg: 3_000_000, ratePaise: 600_000,
+          makingMode: 'pct', makingValue: 0, wastageMode: 'pct', wastageValue: 0, gstBp: 300,
+          stonePaise, pieceId: pieceIds[0],
+        }],
+        payments: [],
+      });
+      saleIds.push(res.id);
+      const li = db.prepare('SELECT stone_paise, taxable_paise, total_paise FROM sale_items WHERE sale_id = ?').get(res.id) as any;
+      chk('line stone amount', li.stone_paise, 2_000_000);
+      chk('line taxable = metal + stone', li.taxable_paise, 3_800_000);
+      chk('line total incl. GST', li.total_paise, 3_914_000);
+      chk('bill total', res.totalPaise, 3_914_000);
+      return 'stone saved on the piece; sale line taxable = metal ₹18,000 + stone ₹20,000, GST on both';
+    } finally {
+      for (const id of saleIds) {
+        db.prepare(`DELETE FROM party_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);
+        db.prepare(`DELETE FROM metal_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);
+        db.prepare(`DELETE FROM cash_ledger WHERE ref_type = 'sale' AND ref_id = ?`).run(id);
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'sale' AND entity_id = ?`).run(id);
+        db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sales WHERE id = ?').run(id);
+      }
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
   await step('receive: wastage is owed as metal (fine = net × (purity + wastage)); labour stays cash', () => {
     const sItem = mk(`SM-RW-S-${run}`, `Smoke RecvWastage Silver ${run}`, 'silver', 'gms', '925', 'pct', 0, 'pct', 0);
     const pid = Number((db.prepare(`INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`).get(`Smoke RecvWastage ${run}`) as any).id);

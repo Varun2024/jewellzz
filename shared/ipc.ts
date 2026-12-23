@@ -125,6 +125,7 @@ export const CH = {
   auditReconcile: 'audit.reconcile',
   auditConfirm: 'audit.confirm',
   auditUndo: 'audit.undo',
+  piecesMissing: 'pieces.missing',
   settingsWipeDb: 'settings.wipeDb',
   panniDefaultsGet: 'settings.panniDefaults.get',
   panniDefaultsSet: 'settings.panniDefaults.set',

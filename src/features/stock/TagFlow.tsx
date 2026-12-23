@@ -2,7 +2,7 @@
  * Collects a ConvertInput; conservation + ledger math live in convertLot (electron/inventory.ts).
  * Everything derived here (scale wt, fine, remaining, tag preview) is display-only. */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, Fragment } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtGrams, fmtFineGrams, gramsToUg } from '@/lib/format';
@@ -14,7 +14,11 @@ import { TagReverse } from './TagReverse';
 
 type Kind = PieceDraft['kind'];
 // panni: null = untouched, so the saved default for the metal shows; any edit is kept verbatim.
-interface Row { key: number; metal: string; panni: string | null }
+interface StoneDraft { ct: string; rate: string; saleRate: string; shape: string; colour: string; clarity: string }
+// stone: null = the piece carries no stone.
+interface Row { key: number; metal: string; panni: string | null; stone: StoneDraft | null }
+const EMPTY_STONE: StoneDraft = { ct: '', rate: '', saleRate: '', shape: '', colour: '', clarity: '' };
+const UG_PER_CT = 200_000;
 
 const toUg = (s: string) => (s.trim() === '' ? 0 : gramsToUg(Number(s)));
 const validNum = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
@@ -39,7 +43,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
   const [rev, setRev] = useState(0);
   const [lotId, setLotId] = useState<number | null>(null);
   const [kind, setKind] = useState<Kind>('single');
-  const [rows, setRows] = useState<Row[]>([{ key: 1, metal: '', panni: null }]);
+  const [rows, setRows] = useState<Row[]>([{ key: 1, metal: '', panni: null, stone: null }]);
   const [seq, setSeq] = useState(2);
   const [posted, setPosted] = useState<number[] | null>(null);
   const [printMsg, setPrintMsg] = useState<string | null>(null);
@@ -85,6 +89,10 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
     for (const [i, r] of rows.entries()) {
       if (![r.metal, panniOf(r)].every(validNum)) return `Piece ${i + 1}: enter valid numbers.`;
       if (grossOf(r) < 1) return `Piece ${i + 1}: enter metal weight.`;
+      if (r.stone) {
+        if (![r.stone.ct, r.stone.rate, r.stone.saleRate].every(validNum)) return `Piece ${i + 1}: enter valid stone numbers.`;
+        if (!(Number(r.stone.ct) > 0)) return `Piece ${i + 1}: enter the stone weight in carats, or remove the stone.`;
+      }
     }
     if (taggingUg > lot.remainingWtUg) return `Pieces total ${fmtGrams(taggingUg, 5)} — only ${fmtGrams(lot.remainingWtUg, 5)} left in the lot.`;
     return null;
@@ -93,7 +101,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
 
   function pickLot(id: number | null) {
     const next = (lots.data ?? []).find((l) => l.id === id);
-    if (next && lot && next.itemId !== lot.itemId) setRows([{ key: seq, metal: '', panni: null }]);
+    if (next && lot && next.itemId !== lot.itemId) setRows([{ key: seq, metal: '', panni: null, stone: null }]);
     setSeq((s) => s + 1);
     setLotId(id); setPosted(null); setPrintMsg(null);
   }
@@ -110,13 +118,21 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
           grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: toUg(panniOf(r)),
           labourMode: item.labourMode, labourPurchaseValue: item.labourPurchaseValue, labourSaleValue: item.labourSaleValue,
           wastageMode: item.wastageMode, wastagePurchaseValue: item.wastagePurchaseValue, wastageSaleValue: item.wastageSaleValue,
+          ...(r.stone ? {
+            stoneWtUg: Math.round(Number(r.stone.ct) * UG_PER_CT),
+            stoneRatePaise: Math.round((Number(r.stone.rate) || 0) * 100),
+            stoneSaleRatePaise: Math.round((Number(r.stone.saleRate) || 0) * 100),
+            stoneShape: r.stone.shape.trim() || undefined,
+            stoneColour: r.stone.colour.trim() || undefined,
+            stoneClarity: r.stone.clarity.trim() || undefined,
+          } : {}),
         };
       }),
     };
     try {
       const r = await convert.run(payload);
       setPosted(r.pieceIds);
-      setRows([{ key: seq, metal: '', panni: null }]); setSeq((s) => s + 1);
+      setRows([{ key: seq, metal: '', panni: null, stone: null }]); setSeq((s) => s + 1);
       setRev((n) => n + 1);
     } catch { /* surfaced via convert.error */ }
   }
@@ -216,19 +232,47 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
                   </tr></thead>
                   <tbody>
                     {rows.map((r, i) => (
-                      <tr key={r.key}>
+                      <Fragment key={r.key}>
+                      <tr>
                         <td className="tagc">{codeFor(i) || '—'}</td>
                         <td><input aria-label="Metal grams" inputMode="decimal" value={r.metal} onChange={(e) => patch(r.key, { metal: e.target.value })} /></td>
                         <td><input aria-label="Panni grams" inputMode="decimal" value={panniOf(r)} onChange={(e) => patch(r.key, { panni: e.target.value })} /></td>
                         <td className="scale">{fmtGrams(grossOf(r) + toUg(panniOf(r)), 5)}</td>
                         <td>{fmtFineGrams(fineOf(grossOf(r)))}</td>
-                        <td><button className="icbtn" aria-label="Remove piece"
-                          onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((x) => x.key !== r.key) : rs))}>×</button></td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <button className="pull" style={{ margin: 0 }} aria-pressed={!!r.stone}
+                            onClick={() => patch(r.key, { stone: r.stone ? null : { ...EMPTY_STONE } })}>{r.stone ? '− stone' : '＋ stone'}</button>
+                          <button className="icbtn" aria-label="Remove piece"
+                            onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((x) => x.key !== r.key) : rs))}>×</button>
+                        </td>
                       </tr>
+                      {r.stone && (
+                        <tr>
+                          <td colSpan={6}>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 12, color: 'var(--mut)' }}>
+                              stone
+                              <input aria-label="Stone carats" inputMode="decimal" placeholder="carats" value={r.stone.ct} style={{ width: 80 }}
+                                onChange={(e) => patch(r.key, { stone: { ...r.stone!, ct: e.target.value } })} />
+                              <input aria-label="Stone rate rupees per carat" inputMode="decimal" placeholder="rate ₹/ct" value={r.stone.rate} style={{ width: 100 }}
+                                onChange={(e) => patch(r.key, { stone: { ...r.stone!, rate: e.target.value } })} />
+                              <input aria-label="Stone sale rate rupees per carat" inputMode="decimal" placeholder="sale ₹/ct" value={r.stone.saleRate} style={{ width: 100 }}
+                                onChange={(e) => patch(r.key, { stone: { ...r.stone!, saleRate: e.target.value } })} />
+                              <span>diamond / precious:</span>
+                              <input aria-label="Stone shape" placeholder="shape" value={r.stone.shape} maxLength={40} style={{ width: 90 }}
+                                onChange={(e) => patch(r.key, { stone: { ...r.stone!, shape: e.target.value } })} />
+                              <input aria-label="Stone colour" placeholder="colour" value={r.stone.colour} maxLength={40} style={{ width: 80 }}
+                                onChange={(e) => patch(r.key, { stone: { ...r.stone!, colour: e.target.value } })} />
+                              <input aria-label="Stone clarity" placeholder="clarity" value={r.stone.clarity} maxLength={40} style={{ width: 80 }}
+                                onChange={(e) => patch(r.key, { stone: { ...r.stone!, clarity: e.target.value } })} />
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>
-                <button className="addpc" onClick={() => { setRows((rs) => [...rs, { key: seq, metal: '', panni: null }]); setSeq((s) => s + 1); }}>＋ add piece</button>
+                <button className="addpc" onClick={() => { setRows((rs) => [...rs, { key: seq, metal: '', panni: null, stone: null }]); setSeq((s) => s + 1); }}>＋ add piece</button>
 
                 {rows[0] && codeFor(0) && (
                   <div className="tagprev">
