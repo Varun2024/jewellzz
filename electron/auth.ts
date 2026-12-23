@@ -57,6 +57,16 @@ export function login(db: Database.Database, userId: number, pin: string): Curre
 
 export function logout(): void { current = null; }
 
+/** Verify a PIN for a user without changing the logged-in session. For re-auth
+ * gates (e.g. the destructive database wipe). */
+export function verifyPin(db: Database.Database, userId: number, pin: string): boolean {
+  const row = db.prepare(`SELECT pin_hash, pin_salt, active FROM users WHERE id = ?`).get(userId) as any;
+  if (!row || !row.active) return false;
+  const attempt = Buffer.from(hashPin(pin, row.pin_salt), 'hex');
+  const stored = Buffer.from(row.pin_hash, 'hex');
+  return attempt.length === stored.length && timingSafeEqual(attempt, stored);
+}
+
 export function createUser(
   db: Database.Database,
   input: { name: string; role: 'owner' | 'counter'; pin: string },
@@ -112,6 +122,8 @@ export const OWNER_ONLY_CHANNELS: ReadonlySet<string> = new Set([
   'users.deactivate',
   'collections.delete',
   'labels.print',
+  'settings.wipeDb',
+  'settings.panniDefaults.set',
 ]);
 
 export function assertRole(channel: string): void {

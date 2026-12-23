@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
 import { postSale, postPurchase, computeLine } from './txn';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditReconcile, auditConfirmMissing, stockBalance, ON_HAND_SQL } from './inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditReconcile, auditConfirmMissing, auditUndoMissing, stockBalance, ON_HAND_SQL } from './inventory';
 import { catalogGrid } from './photos';
 import { tagCode } from './tagcode';
 import { computeAgeing } from './ageing';
@@ -11,7 +11,7 @@ import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refini
 import { runBackupNow } from './backup';
 import { printSaleInvoice } from './print';
 import { writeCsvSales, writeCsvPurchases } from './export';
-import { partyPots, postConversion, recordPayment } from './party-ledger';
+import { partyPots, postConversion, recordPayment, postDeposit } from './party-ledger';
 import { postReceive } from './receive';
 import { fineWeightUg } from '../shared/purity';
 import { computeGstr1, computeGstr3b, computeHsnSummary, writeGstr1Csv, writeGstr3bCsv, writeHsnCsv } from './gst';
@@ -1177,7 +1177,19 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       let again = false;
       try { auditConfirmMissing(db, [c]); } catch { again = true; }
       if (!again) throw new Error('re-confirm of missing piece not rejected');
-      return 'audit returned only unscanned in_stock piece (sold never), confirm -> missing + ledger -1g/-1, sold/missing/mixed confirms rejected';
+
+      // Undo the missing mark: piece back in_stock, contra +1g/+1 ledger row, re-undo rejected.
+      const uRes = auditUndoMissing(db, [c]);
+      const uRow = db.prepare(`SELECT status, status_ref_type FROM pieces WHERE id = ?`).get(c) as any;
+      const uLed = db.prepare(`SELECT delta_wt_ug, delta_qty FROM stock_ledger WHERE ref_type = 'audit_found' AND piece_id = ?`).all(c) as any[];
+      if (uRes.movedIds[0] !== c || uRow.status !== 'in_stock' || uRow.status_ref_type !== null) throw new Error('undo did not restore in_stock');
+      if (uLed.length !== 1 || uLed[0].delta_wt_ug !== 1_000_000 || uLed[0].delta_qty !== 1) throw new Error(`undo ledger ${JSON.stringify(uLed)}`);
+      if (mine(auditRun(db, { seenTagCodes: [tag(a), tag(b)] })).length !== 1) throw new Error('undo did not return piece to audit set');
+      let undoAgain = false;
+      try { auditUndoMissing(db, [c]); } catch { undoAgain = true; }
+      if (!undoAgain) throw new Error('undo of an in_stock piece not rejected');
+
+      return 'audit returned only unscanned in_stock piece (sold never), confirm -> missing + ledger -1g/-1, undo -> in_stock + contra +1g/+1, sold/missing/mixed/re-undo rejected';
     } finally {
       db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
       db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
@@ -1447,7 +1459,10 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       chk('cash: party cash pot moved by -making+paid', partyPots(db, pid).cashPaise - mid, -100_000 + 30_000);
       chk('cash: cash_ledger rows', drawer(c.billId).c, 1);
       chk('cash: drawer credit (cash out)', drawer(c.billId).n, -30_000);
-      return 'bank: 0 drawer rows, cash: 1 drawer row, party pot moves for both';
+      // P1-7: paying cash never settles the metal — the gold stays fully owed
+      // (two 10g 22k bills received, no metal given back).
+      chk('metal still owed after cash settle (P1-7)', partyPots(db, pid).goldFineUg, fineWeightUg(-20_000_000, 'gold', '22k'));
+      return 'bank: 0 drawer rows, cash: 1 drawer row, party pot moves for both, metal stays owed after cash settle';
     } finally {
       db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(pid);
       db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(gItem);
@@ -1554,6 +1569,69 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       return `amount ${amount}, cash ${p.cashPaise}, gold ${p.goldFineUg}`;
     } finally {
       db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ? AND action IN ('convert','payment')`).run(pid);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+    }
+  });
+
+  await step('receive: wastage is owed as metal (fine = net × (purity + wastage)); labour stays cash', () => {
+    const sItem = mk(`SM-RW-S-${run}`, `Smoke RecvWastage Silver ${run}`, 'silver', 'gms', '925', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`).get(`Smoke RecvWastage ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      // 325.450 g of 925 silver, 10% wastage, ₹500 labour → fine owed = 325.450 × (92.5% + 10%) = 333.58625 g
+      const r = postReceive(db, {
+        partyId: pid, billNo: `RW-${run}`, docType: 'challan', billDate: now,
+        lines: [{ itemId: sItem, stamp: '925', receivedWtUg: 325_450_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 50_000, wastageBp: 1000 }],
+        settlement: { metalGiven: [], cashPaidPaise: 0, method: 'owing', includeMetal: true },
+      });
+      const p = partyPots(db, pid);
+      chk('fine owed incl. wastage', p.silverFineUg, -333_586_250);
+      chk('labour stays cash, untouched by wastage', p.cashPaise, -50_000);
+      const lot = db.prepare('SELECT fine_wt_ug FROM stock_lots WHERE id = ?').get(r.lotIds[0]) as any;
+      chk('lot fine is real metal content (no wastage)', lot.fine_wt_ug, fineWeightUg(325_450_000, 'silver', '925'));
+      const phys = (db.prepare(`SELECT COALESCE(SUM(debit_ug - credit_ug),0) n FROM metal_ledger WHERE party_id = ?`).get(pid) as any).n;
+      chk('physical metal in is the received weight only', phys, 325_450_000);
+      return 'silver 925 325.450g + 10% → 333.58625g fine owed; lot fine + physical metal unchanged; labour cash separate';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(sItem);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(sItem);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(sItem);
+      db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(sItem);
+    }
+  });
+
+  await step('party deposit: metal deposit credits cash, cash deposit credits metal (auto-convert, physical + balance)', () => {
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`).get(`Smoke Deposit ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const RATE = 1_000_000; // ₹10,000 per gram of fine metal → exact reverse for 22k (10g gross = 9.166g fine)
+    const physMetal = () => (db.prepare(`SELECT COALESCE(SUM(debit_ug - credit_ug),0) n FROM metal_ledger WHERE party_id=? AND ref_type='deposit'`).get(pid) as any).n;
+    const physCash = () => (db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE party_id=? AND ref_type='deposit'`).get(pid) as any).n;
+    try {
+      // metal deposit → credits cash with the fine value; gold pot untouched; physical metal in
+      postDeposit(db, { partyId: pid, category: 'gold', stamp: '22k', ratePaisePerG: RATE, metalGrossUg: 10_000_000 });
+      let p = partyPots(db, pid);
+      chk('metal deposit → cash pot credited', p.cashPaise, -9_166_000);
+      chk('metal deposit → gold pot unchanged', p.goldFineUg, 0);
+      chk('metal deposit → physical metal in', physMetal(), 10_000_000);
+      // cash deposit → credits metal; cash pot untouched by the balance leg; physical cash in
+      postDeposit(db, { partyId: pid, category: 'gold', stamp: '22k', ratePaisePerG: RATE, cashPaise: 9_166_000 });
+      p = partyPots(db, pid);
+      chk('cash deposit → gold pot credited', p.goldFineUg, fineWeightUg(-10_000_000, 'gold', '22k'));
+      chk('cash deposit → cash pot unchanged by balance leg', p.cashPaise, -9_166_000);
+      chk('cash deposit → physical cash in', physCash(), 9_166_000);
+      return 'metal deposit → cash credit + physical metal in; cash deposit → metal credit + physical cash in';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ?`).run(pid);
       db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
       db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
       db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);

@@ -13,7 +13,8 @@ import { tagCode as makeTagCode, acronym } from '../../../electron/tagcode';
 import { TagReverse } from './TagReverse';
 
 type Kind = PieceDraft['kind'];
-interface Row { key: number; metal: string; panni: string }
+// panni: null = untouched, so the saved default for the metal shows; any edit is kept verbatim.
+interface Row { key: number; metal: string; panni: string | null }
 
 const toUg = (s: string) => (s.trim() === '' ? 0 : gramsToUg(Number(s)));
 const validNum = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
@@ -38,13 +39,14 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
   const [rev, setRev] = useState(0);
   const [lotId, setLotId] = useState<number | null>(null);
   const [kind, setKind] = useState<Kind>('single');
-  const [rows, setRows] = useState<Row[]>([{ key: 1, metal: '', panni: '' }]);
+  const [rows, setRows] = useState<Row[]>([{ key: 1, metal: '', panni: null }]);
   const [seq, setSeq] = useState(2);
   const [posted, setPosted] = useState<number[] | null>(null);
   const [printMsg, setPrintMsg] = useState<string | null>(null);
 
   const items = useAsync<Item[]>(() => invoke(CH.itemsList), [rev]);
   const lots = useAsync<OpenLot[]>(() => invoke(CH.lotsList), [rev]);
+  const panniDefaults = useAsync<{ goldUg: number; silverUg: number }>(() => invoke(CH.panniDefaultsGet), []);
   const lot = (lots.data ?? []).find((l) => l.id === lotId) ?? null;
   const item = (items.data ?? []).find((i) => i.id === lot?.itemId) ?? null;
   // Existing tags of the design — only to guess the next serial for the preview.
@@ -61,6 +63,11 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
   }, [lots.data, items.data]);
   const sameDesign = lot ? metalLots.filter((l) => l.itemId === lot.itemId && l.id !== lot.id) : [];
 
+  // Saved default panni (packet) weight for this lot's metal — prefills every piece, editable per piece.
+  const panniDefault = !item || !panniDefaults.data ? ''
+    : (() => { const ug = item.category === 'gold' ? panniDefaults.data.goldUg : item.category === 'silver' ? panniDefaults.data.silverUg : 0; return ug > 0 ? String(ug / 1_000_000) : ''; })();
+  const panniOf = (r: Row) => r.panni ?? panniDefault;
+
   const fineOf = (ug: number) => (item && lot?.stamp ? fineWeightUg(ug, item.category, lot.stamp) : 0);
   const grossOf = (r: Row) => toUg(r.metal);
   const taggingUg = rows.reduce((s, r) => s + grossOf(r), 0);
@@ -76,7 +83,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
   function problem(): string | null {
     if (!lot || !item) return 'Pick a source lot.';
     for (const [i, r] of rows.entries()) {
-      if (![r.metal, r.panni].every(validNum)) return `Piece ${i + 1}: enter valid numbers.`;
+      if (![r.metal, panniOf(r)].every(validNum)) return `Piece ${i + 1}: enter valid numbers.`;
       if (grossOf(r) < 1) return `Piece ${i + 1}: enter metal weight.`;
     }
     if (taggingUg > lot.remainingWtUg) return `Pieces total ${fmtGrams(taggingUg, 5)} — only ${fmtGrams(lot.remainingWtUg, 5)} left in the lot.`;
@@ -86,7 +93,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
 
   function pickLot(id: number | null) {
     const next = (lots.data ?? []).find((l) => l.id === id);
-    if (next && lot && next.itemId !== lot.itemId) setRows([{ key: seq, metal: '', panni: '' }]);
+    if (next && lot && next.itemId !== lot.itemId) setRows([{ key: seq, metal: '', panni: null }]);
     setSeq((s) => s + 1);
     setLotId(id); setPosted(null); setPrintMsg(null);
   }
@@ -100,7 +107,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
         const gross = grossOf(r);
         return {
           itemId: lot.itemId, kind, qty: KIND_QTY[kind], stamp: lot.stamp,
-          grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: toUg(r.panni),
+          grossWtUg: gross, lessWtUg: 0, netWtUg: gross, panniWtUg: toUg(panniOf(r)),
           labourMode: item.labourMode, labourPurchaseValue: item.labourPurchaseValue, labourSaleValue: item.labourSaleValue,
           wastageMode: item.wastageMode, wastagePurchaseValue: item.wastagePurchaseValue, wastageSaleValue: item.wastageSaleValue,
         };
@@ -109,7 +116,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
     try {
       const r = await convert.run(payload);
       setPosted(r.pieceIds);
-      setRows([{ key: seq, metal: '', panni: '' }]); setSeq((s) => s + 1);
+      setRows([{ key: seq, metal: '', panni: null }]); setSeq((s) => s + 1);
       setRev((n) => n + 1);
     } catch { /* surfaced via convert.error */ }
   }
@@ -212,8 +219,8 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
                       <tr key={r.key}>
                         <td className="tagc">{codeFor(i) || '—'}</td>
                         <td><input aria-label="Metal grams" inputMode="decimal" value={r.metal} onChange={(e) => patch(r.key, { metal: e.target.value })} /></td>
-                        <td><input aria-label="Panni grams" inputMode="decimal" value={r.panni} onChange={(e) => patch(r.key, { panni: e.target.value })} /></td>
-                        <td className="scale">{fmtGrams(grossOf(r) + toUg(r.panni), 5)}</td>
+                        <td><input aria-label="Panni grams" inputMode="decimal" value={panniOf(r)} onChange={(e) => patch(r.key, { panni: e.target.value })} /></td>
+                        <td className="scale">{fmtGrams(grossOf(r) + toUg(panniOf(r)), 5)}</td>
                         <td>{fmtFineGrams(fineOf(grossOf(r)))}</td>
                         <td><button className="icbtn" aria-label="Remove piece"
                           onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((x) => x.key !== r.key) : rs))}>×</button></td>
@@ -221,7 +228,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
                     ))}
                   </tbody>
                 </table>
-                <button className="addpc" onClick={() => { setRows((rs) => [...rs, { key: seq, metal: '', panni: '' }]); setSeq((s) => s + 1); }}>＋ add piece</button>
+                <button className="addpc" onClick={() => { setRows((rs) => [...rs, { key: seq, metal: '', panni: null }]); setSeq((s) => s + 1); }}>＋ add piece</button>
 
                 {rows[0] && codeFor(0) && (
                   <div className="tagprev">

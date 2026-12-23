@@ -2,7 +2,7 @@ import type { IpcMain } from 'electron';
 import { z } from 'zod';
 import { getDb } from '../db';
 import { currentActor } from '../auth';
-import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditReconcile, auditConfirmMissing, stockBalance } from '../inventory';
+import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditReconcile, auditConfirmMissing, auditUndoMissing, stockBalance } from '../inventory';
 import { CH } from '../../shared/ipc';
 import { PurchaseBillInput, ConvertInput, type OpenLot, type Piece, MoveStatusInput, AuditInput, AuditReconcileInput, AuditConfirmInput } from '../../shared/inventory';
 import { camelize } from '../mappers';
@@ -30,5 +30,6 @@ export function register(ipc: IpcMain): void {
   on(ipc, CH.auditRun, AuditInput, (p) => auditRun(getDb(), p));
   on(ipc, CH.auditReconcile, AuditReconcileInput, (p) => auditReconcile(getDb(), p));
   on(ipc, CH.auditConfirm, AuditConfirmInput, (p) => auditConfirmMissing(getDb(), p.pieceIds, currentActor()));
+  on(ipc, CH.auditUndo, AuditConfirmInput, (p) => auditUndoMissing(getDb(), p.pieceIds, currentActor()));
   on(ipc, CH.stockBalance, z.object({ itemId: z.number().int().positive() }), (p) => stockBalance(getDb(), p.itemId));
 }

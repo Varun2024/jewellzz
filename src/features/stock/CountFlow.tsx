@@ -47,6 +47,9 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
   const shown = shownRef.current && shownRef.current.scope === scopeKey(scope) ? shownRef.current.result : null;
 
   const confirm = useMutation<{ pieceIds: number[] }, { movedIds: number[] }>((p) => invoke(CH.auditConfirm, p));
+  const undo = useMutation<{ pieceIds: number[] }, { movedIds: number[] }>((p) => invoke(CH.auditUndo, p));
+  // Pieces from the last "mark missing" action, offered for one-click undo.
+  const [lastMarked, setLastMarked] = useState<number[]>([]);
 
   const addTag = useCallback((raw: string) => {
     // tag codes are generated uppercase (electron/tagcode.ts); normalize so a typed lowercase code still matches
@@ -85,8 +88,19 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
     try {
       const r = await confirm.run({ pieceIds: pieces.map((p) => p.id) });
       setDone(`${r.movedIds.length} piece(s) marked missing.`);
+      setLastMarked(r.movedIds);
       setRev((n) => n + 1);
     } catch { /* surfaced via confirm.error */ }
+  }
+
+  async function undoMissing() {
+    if (lastMarked.length === 0) return;
+    try {
+      const r = await undo.run({ pieceIds: lastMarked });
+      setDone(`Undone — ${r.movedIds.length} piece(s) back in stock.`);
+      setLastMarked([]);
+      setRev((n) => n + 1);
+    } catch { /* surfaced via undo.error */ }
   }
 
   const missing = fresh?.missing ?? [];
@@ -104,6 +118,7 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
       {items.error && <div className="jz-alert">{items.error}</div>}
       {rec.error && <div className="jz-alert">{rec.error}</div>}
       {confirm.error && <div className="jz-alert">{confirm.error}</div>}
+      {undo.error && <div className="jz-alert">{undo.error}</div>}
 
       <div className="cz-frame">
         <div className="cz-head">
@@ -171,7 +186,17 @@ export function CountFlow({ onDone }: { onDone: () => void }) {
                   {missing.length > SHOW_MISSING && !showAll && (
                     <button className="pull" onClick={() => setShowAll(true)}>+ {missing.length - SHOW_MISSING} more…</button>
                   )}
-                  {done && <div style={{ color: 'var(--mut)', fontSize: 13, marginTop: 8 }}>{done}</div>}
+                  {done && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
+                      <span style={{ color: 'var(--mut)', fontSize: 13 }}>{done}</span>
+                      {lastMarked.length > 0 && (
+                        <button className="pull" style={{ margin: 0 }} disabled={undo.loading}
+                          onClick={() => void undoMissing()}>
+                          {undo.loading ? 'Undoing…' : `Undo (${lastMarked.length})`}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {unexpected.length > 0 && (

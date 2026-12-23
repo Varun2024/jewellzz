@@ -9,7 +9,9 @@ export const ReceiveLine = z.object({
   panniWtUg: z.number().int().min(0).default(0),
   purchaseDate: z.number().int(),
   purchaseBhavPaise: z.number().int().min(0).default(0),
-  makingPaise: z.number().int().min(0).default(0), // labour + wastage + making, owed as cash
+  makingPaise: z.number().int().min(0).default(0), // labour / making, owed as cash
+  // Wastage in basis points, owed as METAL: fine owed = net × (purity + wastage). Metal lines only.
+  wastageBp: z.number().int().min(0).max(10000).optional(), // absent = 0
 });
 
 export const MetalGiven = z.object({

@@ -1,11 +1,13 @@
 /* One bill line of the Receive flow: design → stamp → gross/less → net→fine, labour, bhav. */
 
-import { useState } from 'react';
+import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { errText } from '@/lib/useAsync';
-import { fmtFineGrams, fmtGrams } from '@/lib/format';
-import { fineWeightUg, stampsFor } from '@shared/purity';
+import { fmtFineGrams, fmtGrams, fmtPaise } from '@/lib/format';
+import { fineWithWastageUg, stampsFor } from '@shared/purity';
 import type { Item } from '@shared/ipc';
+import { labourPaise, type LabourMode } from '@shared/labour';
+export type { LabourMode };
 
 export interface LineDraft {
   key: number;
@@ -13,11 +15,30 @@ export interface LineDraft {
   stamp: string;
   gross: string;   // grams, as typed
   less: string;    // grams, as typed
-  making: string;  // rupees, as typed (labour + wastage)
+  wastage: string; // percent, as typed — owed as METAL (added to purity), not cash
+  making: string;  // labour RATE as typed: ₹/g, ₹/pc or % of metal value, per labourMode (owed as cash)
+  labourMode: LabourMode;
+  pcs: string;     // piece count, only used by the ₹/pc formula
   bhav: string | null; // rupees/g override; null = use the live rate
 }
 
 export const isMetal = (c: string | undefined) => c === 'gold' || c === 'silver';
+const posNum = (s: string): number => { const n = Number(s); return s.trim() !== '' && Number.isFinite(n) && n > 0 ? n : 0; };
+
+/** Labour owed on a line, in paise — the formula lives in shared/labour.ts. */
+export function labourPaiseOf(line: LineDraft, netUg: number, bhavRupees: string): number {
+  const metal = !!line.item && isMetal(line.item.category) && !!line.stamp;
+  return labourPaise({
+    mode: line.labourMode, rate: posNum(line.making), netUg, pcs: posNum(line.pcs),
+    fineUg: metal ? fineWithWastageUg(netUg, line.item!.category, line.stamp, 0) : 0,
+    bhavRupees: posNum(bhavRupees),
+  });
+}
+/** Typed wastage percent → basis points (0 when blank or invalid). */
+export const wastageBpOf = (s: string): number => {
+  const n = Number(s);
+  return s.trim() !== '' && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+};
 const ndInput = { border: '1px solid var(--line)', borderRadius: 7, padding: '6px 8px', fontFamily: 'inherit' } as const;
 
 interface Props {
@@ -28,6 +49,9 @@ interface Props {
   onChange: (patch: Partial<LineDraft>) => void;
   onRemove: () => void;
   onItemCreated: (it: Item) => void;
+  /** True when this is the last row; Enter in a field then appends a fresh line. */
+  isLast?: boolean;
+  onEnterAddLine?: () => void;
 }
 
 function NewDesign({ onCreated, onCancel }: { onCreated: (it: Item) => void; onCancel: () => void }) {
@@ -70,19 +94,37 @@ function NewDesign({ onCreated, onCancel }: { onCreated: (it: Item) => void; onC
   );
 }
 
-export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemove, onItemCreated }: Props) {
+export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemove, onItemCreated, isLast, onEnterAddLine }: Props) {
   const [creating, setCreating] = useState(false);
   const metal = isMetal(line.item?.category);
-  const fine = line.item && metal && line.stamp ? fineWeightUg(netUg, line.item.category, line.stamp) : 0;
+  const wastageBp = metal ? wastageBpOf(line.wastage) : 0;
+  const fine = line.item && metal && line.stamp ? fineWithWastageUg(netUg, line.item.category, line.stamp, wastageBp) : 0;
+
+  // The design's own purchase wastage (stored in basis points when its mode is %) prefills the line.
+  const itemWastage = (it: Item | null) =>
+    it && isMetal(it.category) && it.wastageMode === 'pct' && it.wastagePurchaseValue > 0 ? String(it.wastagePurchaseValue / 100) : '';
 
   function pick(id: string) {
     if (id === 'new') { setCreating(true); return; }
     const it = items.find((i) => i.id === Number(id)) ?? null;
-    onChange({ item: it, stamp: it && isMetal(it.category) ? it.stamp ?? '' : '', bhav: null });
+    onChange({
+      item: it, stamp: it && isMetal(it.category) ? it.stamp ?? '' : '', bhav: null, wastage: itemWastage(it),
+      // the design's own purchase labour (stored ×100) and its formula prefill the line
+      ...(it ? { labourMode: it.labourMode, making: it.labourPurchaseValue > 0 ? String(it.labourPurchaseValue / 100) : '' } : {}),
+    });
+  }
+
+  // Enter in any field of the last row appends a new line (skipped while the
+  // inline "new design" editor is open, where Enter belongs to that form).
+  function onKey(e: ReactKeyboardEvent<HTMLTableRowElement>) {
+    if (e.key === 'Enter' && isLast && !creating && onEnterAddLine) {
+      e.preventDefault();
+      onEnterAddLine();
+    }
   }
 
   return (
-    <tr>
+    <tr onKeyDown={onKey}>
       <td>
         {creating ? (
           <NewDesign onCancel={() => setCreating(false)}
@@ -107,9 +149,25 @@ export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemov
       <td><input aria-label="Less grams" inputMode="decimal" placeholder="0.00000" value={line.less} onChange={(e) => onChange({ less: e.target.value })} /></td>
       <td className="net">
         <b>{fmtGrams(Math.max(0, netUg))}</b>
-        {metal && <small>= {fmtFineGrams(fine)} fine</small>}
+        {metal && <small>= {fmtFineGrams(fine)} fine{wastageBp > 0 ? ' incl. wastage' : ''}</small>}
       </td>
-      <td><input aria-label="Labour and wastage rupees" inputMode="decimal" placeholder="0" value={line.making} onChange={(e) => onChange({ making: e.target.value })} /></td>
+      <td>
+        {metal
+          ? <input aria-label="Wastage percent" inputMode="decimal" placeholder="0" value={line.wastage} onChange={(e) => onChange({ wastage: e.target.value })} style={{ maxWidth: 64 }} />
+          : <span style={{ color: 'var(--mut)' }}>—</span>}
+      </td>
+      <td className="net">
+        <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+          <input aria-label="Labour rate" inputMode="decimal" placeholder="0" value={line.making} onChange={(e) => onChange({ making: e.target.value })} style={{ maxWidth: 70 }} />
+          <select aria-label="Labour formula" value={line.labourMode} onChange={(e) => onChange({ labourMode: e.target.value as LabourMode })} style={{ maxWidth: 62 }}>
+            <option value="per_gram">₹/g</option><option value="per_pcs">₹/pc</option><option value="pct">%</option>
+          </select>
+          {line.labourMode === 'per_pcs' && (
+            <input aria-label="Pieces" inputMode="numeric" placeholder="pcs" value={line.pcs} onChange={(e) => onChange({ pcs: e.target.value })} style={{ maxWidth: 48 }} />
+          )}
+        </span>
+        <small>= {fmtPaise(labourPaiseOf(line, netUg, line.bhav ?? autoBhav))}</small>
+      </td>
       <td className="bhav">
         {metal ? (
           <input aria-label="Bhav rupees per gram" inputMode="decimal" value={line.bhav ?? autoBhav}

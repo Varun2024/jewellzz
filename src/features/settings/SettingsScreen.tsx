@@ -5,7 +5,7 @@ import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { rupeesToPaise } from '@/lib/format';
 import { CategoryBadge } from '@/components/CategoryBadge';
-import { Buildings, Coins, Plus, Trash, Users, SpeakerHigh, Key, Prohibit } from '@phosphor-icons/react';
+import { Buildings, Coins, Plus, Trash, Users, SpeakerHigh, Key, Prohibit, Tag } from '@phosphor-icons/react';
 import type { MetalRate } from '@shared/ipc';
 import {
   Sheet, Button, Field, Rupee, Pill, Progress, Empty, toast,
@@ -27,8 +27,10 @@ export function SettingsScreen() {
           </div>
           <a href="#set-company" className="set-nav">Company</a>
           <a href="#set-rates" className="set-nav">Metal rates</a>
+          <a href="#set-tagging" className="set-nav">Tagging</a>
           <a href="#set-sound" className="set-nav">Sound</a>
           <a href="#set-users" className="set-nav">Users &amp; PINs</a>
+          <a href="#set-danger" className="set-nav">Danger zone</a>
           <div style={{ marginTop: 'var(--s4)', fontSize: 'var(--t-xs)', color: 'var(--text-faint)', lineHeight: 1.5 }}>
             how the shop runs — details on every invoice, the day's rates, and who can sign in.
           </div>
@@ -38,8 +40,10 @@ export function SettingsScreen() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s5)' }}>
           <div id="set-company"><CompanyCard /></div>
           <div id="set-rates"><RatesCard /></div>
+          <div id="set-tagging"><TaggingCard /></div>
           <div id="set-sound"><SoundCard /></div>
           <div id="set-users"><UsersCard /></div>
+          <div id="set-danger"><DangerCard /></div>
         </div>
       </div>
     </div>
@@ -533,6 +537,110 @@ function UsersCard() {
 }
 
 /* ----------------------------- bits ----------------------------- */
+
+/* ---------------------------- Tagging ---------------------------- */
+
+function TaggingCard() {
+  const d = useAsync<{ goldUg: number; silverUg: number }>(() => invoke(CH.panniDefaultsGet));
+  const [form, setForm] = useState<{ gold: string; silver: string } | null>(null);
+  const save = useMutation<{ goldUg: number; silverUg: number }, { ok: boolean }>((p) => invoke(CH.panniDefaultsSet, p));
+
+  if (form === null && d.data) {
+    const g = (ug: number) => (ug > 0 ? String(ug / 1_000_000) : '');
+    setForm({ gold: g(d.data.goldUg), silver: g(d.data.silverUg) });
+  }
+  const toUg = (s: string) => (s.trim() === '' ? 0 : Math.round(Number(s) * 1_000_000));
+  const ok = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
+  const valid = !!form && ok(form.gold) && ok(form.silver);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form || !valid) return;
+    try {
+      await save.run({ goldUg: toUg(form.gold), silverUg: toUg(form.silver) });
+      toast.success('Panni defaults saved');
+    } catch (err) {
+      toast.error('Could not save panni defaults', { body: err instanceof Error ? err.message : undefined });
+    }
+  }
+
+  return (
+    <Sheet title={<HeaderLabel icon={<Tag size={18} color="var(--accent-press)" />} title="Tagging" hint="panni weight filled in on every tag" />}>
+      {d.error && <div style={{ color: 'var(--neg)', fontSize: 'var(--t-xs)' }}>{d.error}</div>}
+      {form && (
+        <form onSubmit={submit} style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <Field label="Gold panni (g)" numeric type="number" step="0.001" min="0" placeholder="0"
+            value={form.gold} onChange={(e) => setForm({ ...form, gold: e.target.value })} />
+          <Field label="Silver panni (g)" numeric type="number" step="0.001" min="0" placeholder="0"
+            value={form.silver} onChange={(e) => setForm({ ...form, silver: e.target.value })} />
+          <Button variant="primary" type="submit" disabled={!valid || save.loading}>{save.loading ? 'Saving…' : 'Save'}</Button>
+        </form>
+      )}
+      <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', marginTop: 'var(--s2)' }}>
+        The packet weight pre-filled for each piece on the Tag screen. It can still be changed per piece.
+      </div>
+    </Sheet>
+  );
+}
+
+/* --------------------------- Danger zone -------------------------- */
+
+function DangerCard() {
+  const c = useAsync<any>(() => invoke(CH.companyGet));
+  const shopName: string = c.data?.name ?? '';
+  const [pin, setPin] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const wipe = useMutation<{ pin: string; confirm: string }, { ok: boolean }>((p) => invoke(CH.settingsWipeDb, p));
+
+  const phraseOk = shopName.length > 0 && confirm.trim().toLowerCase() === shopName.trim().toLowerCase();
+  const ready = /^\d{4,8}$/.test(pin) && phraseOk;
+
+  async function run() {
+    if (!ready) return;
+    if (!window.confirm(
+      `This permanently deletes ALL data for "${shopName}" — every sale, party, item, ledger and user — and resets the app to a blank demo.\n\nThis cannot be undone. Continue?`,
+    )) return;
+    try {
+      await wipe.run({ pin, confirm });
+      // Server wiped the DB and logged out; reload to land back on the login screen.
+      window.location.reload();
+    } catch { /* surfaced via wipe.error */ }
+  }
+
+  return (
+    <Sheet title={<HeaderLabel icon={<Trash size={18} color="var(--neg)" />} title="Danger zone" hint="permanently erase all shop data" />}>
+      <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', marginBottom: 'var(--s3)', lineHeight: 1.5 }}>
+        Erasing the database removes every sale, party, item, rate, ledger entry and user, and resets the app to
+        the blank demo (owner PIN <b>1234</b>). Use this only to hand a clean copy to a new shop. There is no undo —
+        take a backup first if you might need the data.
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s3)', maxWidth: 520 }}>
+        <Field
+          label="Your owner PIN"
+          type="password"
+          inputMode="numeric"
+          placeholder="4–8 digits"
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+        />
+        <Field
+          label={shopName ? `Type "${shopName}" to confirm` : 'Type the shop name to confirm'}
+          placeholder={shopName || 'shop name'}
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+      </div>
+      {wipe.error && (
+        <div style={{ color: 'var(--neg)', fontSize: 'var(--t-xs)', marginTop: 'var(--s2)' }}>{wipe.error}</div>
+      )}
+      <div style={{ marginTop: 'var(--s3)' }}>
+        <button className="set-rowbtn set-rowbtn--danger" disabled={!ready || wipe.loading} onClick={() => void run()}>
+          <Trash size={13} /> {wipe.loading ? 'Erasing…' : 'Erase all data'}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
 
 function HeaderLabel({ icon, title, hint }: { icon: React.ReactNode; title: string; hint: string }) {
   return (

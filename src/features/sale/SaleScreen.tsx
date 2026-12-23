@@ -387,7 +387,15 @@ export function SaleScreen() {
                   {draft.lines.map((l, i) => {
                     const t = totals.perLine[i];
                     return (
-                      <tr key={l.key} className="row-enter">
+                      <tr
+                        key={l.key}
+                        className="row-enter"
+                        onKeyDown={(e) => {
+                          // Enter while editing a line = done with it; jump back
+                          // to the item box to add the next line.
+                          if (e.key === 'Enter') { e.preventDefault(); itemInputRef.current?.focus(); }
+                        }}
+                      >
                         <td>
                           <div>{l.description}</div>
                           <div style={{

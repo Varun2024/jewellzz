@@ -31,6 +31,27 @@ export function fineWeightUg(netUg: number, category: string, stamp: string): nu
   return Math.round((netUg * purityFactorBp(category, stamp)) / 10000);
 }
 
+/**
+ * Fine metal OWED on a receive: wastage is added to purity before the fine is taken,
+ * fine = net × (purity + wastage). E.g. silver 925 + 10% wastage → net × 102.5%.
+ * Unknown stamp → 0 (never a guess), same as fineWeightUg.
+ */
+export function fineWithWastageUg(netUg: number, category: string, stamp: string, wastageBp: number): number {
+  const purity = purityFactorBp(category, stamp);
+  if (purity === 0) return 0;
+  return Math.round((netUg * (purity + wastageBp)) / 10000);
+}
+
+/**
+ * The wastage part of that obligation expressed as GROSS µg of the same stamp, so it can sit in
+ * party_ledger (which stores gross per stamp and derives fine): gross × purity ≈ net × wastage.
+ */
+export function wastageGrossUg(netUg: number, category: string, stamp: string, wastageBp: number): number {
+  const purity = purityFactorBp(category, stamp);
+  if (purity === 0 || wastageBp === 0) return 0;
+  return Math.round((netUg * wastageBp) / purity);
+}
+
 /** Known stamps for a metal category, in table order (empty for stone/artificial). */
 export function stampsFor(category: string): string[] {
   const table = category === 'gold' ? GOLD_BP : category === 'silver' ? SILVER_BP : undefined;

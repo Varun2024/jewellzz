@@ -254,6 +254,39 @@ export function auditConfirmMissing(db: Database.Database, pieceIds: number[], a
   })();
 }
 
+// Undo an audit "missing" mark: move pieces back in_stock and append a contra
+// stock_ledger row (never edit/delete the original). All-or-nothing: only a
+// piece currently status='missing' can be recovered, else the whole txn rolls
+// back. The symmetric inverse of auditConfirmMissing.
+export function auditUndoMissing(db: Database.Database, pieceIds: number[], actor = 'system'): { movedIds: number[] } {
+  return db.transaction(() => {
+    const get = db.prepare('SELECT * FROM pieces WHERE id = ?');
+    const upd = db.prepare(
+      `UPDATE pieces SET status = 'in_stock', status_ref_type = NULL, status_ref_id = NULL, updated_at = unixepoch() WHERE id = ?`,
+    );
+    const led = db.prepare(
+      `INSERT INTO stock_ledger (actor, item_id, lot_id, piece_id, ref_type, ref_id, delta_wt_ug, delta_qty, note)
+       VALUES (?, ?, NULL, ?, 'audit_found', ?, ?, ?, ?)`,
+    );
+    const log = db.prepare(`INSERT INTO audit_log (actor, entity, entity_id, action, before, after) VALUES (?, 'piece', ?, 'audit_found', ?, ?)`);
+    const movedIds: number[] = [];
+    for (const id of pieceIds) {
+      const p = get.get(id) as
+        | { id: number; item_id: number; tag_code: string; status: string; active: number; gross_wt_ug: number; qty: number }
+        | undefined;
+      if (!p) throw new Error(`piece ${id} not found`);
+      if (p.status !== 'missing') {
+        throw new Error(`piece ${p.tag_code} is not missing (status ${p.status}) — cannot undo`);
+      }
+      upd.run(id);
+      led.run(actor, p.item_id, id, id, p.gross_wt_ug, p.qty, `${p.tag_code} audit found`);
+      log.run(actor, id, JSON.stringify({ status: 'missing' }), JSON.stringify({ status: 'in_stock' }));
+      movedIds.push(id);
+    }
+    return { movedIds };
+  })();
+}
+
 // Status move: allowed matrix is explicit; everything else throws.
 //   in_stock -> repair   (ledger 'repair', -gross/-qty: leaves sellable stock)
 //   repair   -> in_stock (ledger 'repair', +gross/+qty: returns; round-trip nets 0)

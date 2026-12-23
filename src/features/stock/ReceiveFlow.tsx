@@ -5,19 +5,13 @@ import { useMemo, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtFineGrams, fmtPaise, gramsToUg, rupeesToPaise } from '@/lib/format';
-import { fineWeightUg, stampsFor } from '@shared/purity';
+import { fineWeightUg, fineWithWastageUg, stampsFor } from '@shared/purity';
 import type { Item, Party, MetalRate } from '@shared/ipc';
 import type { PartyPots } from '@shared/party-ledger';
 import type { ReceiveInput } from '@shared/receive';
-import { ReceiveLineRow, isMetal, type LineDraft } from './ReceiveLineRow';
+import { ReceiveLineRow, isMetal, wastageBpOf, labourPaiseOf, type LineDraft } from './ReceiveLineRow';
 
 type Method = ReceiveInput['settlement']['method'];
-const METHODS: { id: Method; label: string }[] = [
-  { id: 'metal', label: 'Metal exchange' },
-  { id: 'cash', label: 'Cash' },
-  { id: 'bank', label: 'Bank / UPI' },
-  { id: 'owing', label: 'Leave owing' },
-];
 interface GivenDraft { key: number; category: 'gold' | 'silver'; stamp: string; gross: string }
 
 /** Balance chips in the mockup style: negative pot = the shop owes the party. */
@@ -38,7 +32,7 @@ const toPaise = (s: string) => (s.trim() === '' ? 0 : rupeesToPaise(Number(s)));
 const validNum = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const isoToSec = (d: string) => Math.floor(new Date(`${d}T00:00:00`).getTime() / 1000);
-const emptyLine = (key: number): LineDraft => ({ key, item: null, stamp: '', gross: '', less: '', making: '', bhav: null });
+const emptyLine = (key: number): LineDraft => ({ key, item: null, stamp: '', gross: '', less: '', wastage: '', making: '', labourMode: 'per_gram', pcs: '', bhav: null });
 
 /** 24K gold / 999 silver rate in ₹/g as a string, or '' when none is set. */
 function autoBhavFor(category: string | undefined, rates: MetalRate[]): string {
@@ -53,9 +47,11 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
   const [date, setDate] = useState(todayIso);
   const [gst, setGst] = useState(false);
   const [lines, setLines] = useState<LineDraft[]>([emptyLine(1)]);
-  const [method, setMethod] = useState<Method>('owing');
+  // Settlement is simultaneous: give metal and/or pay cash at once. "Leave owing"
+  // is simply the state where nothing is settled yet, shown as a default-on box.
   const [given, setGiven] = useState<GivenDraft[]>([]);
   const [cashPaid, setCashPaid] = useState('');
+  const [cashChannel, setCashChannel] = useState<'cash' | 'bank'>('cash');
   const [includeMetalPref, setIncludeMetal] = useState(true);
   const [seq, setSeq] = useState(2);
   const [itemRev, setItemRev] = useState(0);
@@ -75,33 +71,39 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
     setGiven((gs) => gs.map((g) => (g.key === key ? { ...g, ...patch } : g)));
 
   const netOf = (l: LineDraft) => toUg(l.gross) - toUg(l.less);
+  const labourOf = (l: LineDraft) => labourPaiseOf(l, netOf(l), l.bhav ?? autoBhavFor(l.item?.category, rates.data ?? []));
 
-  // Metal on the bill (or paying in metal) must always record its obligation: lock includeMetal on.
-  const metalLocked = method === 'metal' || lines.some((l) => !!l.item && isMetal(l.item.category));
+  const cashPaise = validNum(cashPaid) ? toPaise(cashPaid) : 0;
+  const owing = given.length === 0 && cashPaise === 0;
+  // Derived settlement method for the payload: cash/bank channel when cash is paid,
+  // else metal when metal is given, else nothing settled (leave owing).
+  const method: Method = cashPaise > 0 ? cashChannel : given.length > 0 ? 'metal' : 'owing';
+
+  // Metal on the bill (or given back) must always record its obligation: lock includeMetal on.
+  const metalLocked = given.length > 0 || lines.some((l) => !!l.item && isMetal(l.item.category));
   const includeMetal = metalLocked || includeMetalPref;
 
   // Bill totals, display only (backend derives its own).
   const totals = useMemo(() => {
     let gold = 0, silver = 0, making = 0, netGold = 0, netSilver = 0;
     for (const l of lines) {
-      making += toPaise(l.making);
+      making += labourOf(l);
       const c = l.item?.category;
       if (c !== 'gold' && c !== 'silver') continue;
       const net = Math.max(0, netOf(l));
-      const f = l.stamp ? fineWeightUg(net, c, l.stamp) : 0;
+      // fine OWED on the bill: wastage is added to purity (metal, not cash)
+      const f = l.stamp ? fineWithWastageUg(net, c, l.stamp, wastageBpOf(l.wastage)) : 0;
       if (c === 'gold') { gold += f; netGold += net; } else { silver += f; netSilver += net; }
     }
     let givenGold = 0, givenSilver = 0;
-    if (method === 'metal') {
-      for (const g of given) {
-        const f = g.stamp ? fineWeightUg(toUg(g.gross), g.category, g.stamp) : 0;
-        if (g.category === 'gold') givenGold += f; else givenSilver += f;
-      }
+    for (const g of given) {
+      const f = g.stamp ? fineWeightUg(toUg(g.gross), g.category, g.stamp) : 0;
+      if (g.category === 'gold') givenGold += f; else givenSilver += f;
     }
-    const cash = method === 'cash' || method === 'bank' ? toPaise(cashPaid) : 0;
+    const cash = validNum(cashPaid) ? toPaise(cashPaid) : 0;
     return { gold, silver, making, netGold, netSilver, givenGold, givenSilver, cash };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, given, method, cashPaid]);
+  }, [lines, given, cashPaid, rates.data]);
 
   // Receiving credits the party (shop owes more → more negative); metal given / cash paid debit it back.
   const after = pots.data && {
@@ -116,17 +118,15 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
     for (const [i, l] of lines.entries()) {
       const n = `Line ${i + 1}: `;
       if (!l.item) return `${n}pick a design.`;
-      if (![l.gross, l.less, l.making].every(validNum) || (l.bhav !== null && !validNum(l.bhav))) return `${n}enter valid numbers.`;
+      if (![l.gross, l.less, l.making, l.wastage, l.pcs].every(validNum) || Number(l.wastage || 0) > 100 || (l.bhav !== null && !validNum(l.bhav))) return `${n}enter valid numbers.`;
       if (toUg(l.gross) < 1) return `${n}enter gross weight.`;
       if (toUg(l.less) >= toUg(l.gross)) return `${n}less must be below gross.`;
       if (isMetal(l.item.category) && !stampsFor(l.item.category).includes(l.stamp)) return `${n}pick a stamp.`;
     }
-    if (method === 'metal') {
-      for (const g of given) {
-        if (!validNum(g.gross) || toUg(g.gross) < 1 || !stampsFor(g.category).includes(g.stamp)) return 'Metal given: enter stamp and weight.';
-      }
+    for (const g of given) {
+      if (!validNum(g.gross) || toUg(g.gross) < 1 || !stampsFor(g.category).includes(g.stamp)) return 'Metal given: enter stamp and weight.';
     }
-    if ((method === 'cash' || method === 'bank') && (!validNum(cashPaid) || toPaise(cashPaid) < 1)) return 'Enter the amount paid.';
+    if (cashPaid.trim() !== '' && (!validNum(cashPaid) || toPaise(cashPaid) < 1)) return 'Enter a valid cash amount, or clear it.';
     return null;
   }
   const err = problem();
@@ -146,11 +146,12 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
         panniWtUg: toUg(l.less),
         purchaseDate: sec,
         purchaseBhavPaise: isMetal(l.item!.category) ? toPaise(l.bhav ?? autoBhavFor(l.item!.category, rates.data ?? [])) : 0,
-        makingPaise: toPaise(l.making),
+        makingPaise: labourOf(l),
+        wastageBp: isMetal(l.item!.category) ? wastageBpOf(l.wastage) : 0,
       })),
       settlement: {
-        metalGiven: method === 'metal' ? given.map((g) => ({ category: g.category, stamp: g.stamp, grossUg: toUg(g.gross) })) : [],
-        cashPaidPaise: method === 'cash' || method === 'bank' ? toPaise(cashPaid) : 0,
+        metalGiven: includeMetal ? given.map((g) => ({ category: g.category, stamp: g.stamp, grossUg: toUg(g.gross) })) : [],
+        cashPaidPaise: cashPaise,
         method,
         includeMetal,
       },
@@ -198,12 +199,14 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
         <table className="lines">
           <thead><tr>
             <th>item</th><th>stamp</th><th>gross</th><th>less</th><th>net</th>
-            <th>labour + wastage ₹</th><th>bhav ₹/g (fine)</th><th />
+            <th>wastage %</th><th>labour</th><th>bhav ₹/g (fine)</th><th />
           </tr></thead>
           <tbody>
-            {lines.map((l) => (
+            {lines.map((l, idx) => (
               <ReceiveLineRow key={l.key} line={l} items={items.data ?? []}
                 autoBhav={autoBhavFor(l.item?.category, rates.data ?? [])} netUg={netOf(l)}
+                isLast={idx === lines.length - 1}
+                onEnterAddLine={() => setLines((ls) => [...ls, emptyLine(nextKey())])}
                 onChange={(p) => patchLine(l.key, p)}
                 onRemove={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls))}
                 onItemCreated={() => setItemRev((r) => r + 1)} />
@@ -214,32 +217,33 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
 
         <div className="rz-settle">
           <div className="settle-l">
-            <div className="lbl">How is this settled?</div>
-            <div className="pay-tabs">
-              {METHODS.map((m) => (
-                <button key={m.id} className={`pay${method === m.id ? ' on' : ''}`} aria-pressed={method === m.id}
-                  onClick={() => setMethod(m.id)}>{m.label}</button>
-              ))}
-            </div>
-            {method === 'metal' && (
+            <div className="lbl">Settlement — give metal and / or pay cash</div>
+            <label className="rz-check" style={{ marginBottom: 10 }}>
+              <input type="checkbox" checked={owing}
+                onChange={() => { if (!owing) { setGiven([]); setCashPaid(''); } }} />
+              Leave owing{owing ? ' — nothing settled now, the full bill stays owing' : ' (clears the entries below)'}
+            </label>
+
+            <div className="lbl">Metal given to the party</div>
+            {given.map((g) => (
+              <div key={g.key} className="given-row">
+                <select aria-label="Metal" value={g.category}
+                  onChange={(e) => { const c = e.target.value as 'gold' | 'silver'; patchGiven(g.key, { category: c, stamp: '' }); }}>
+                  <option value="gold">gold</option><option value="silver">silver</option>
+                </select>
+                <select aria-label="Stamp" value={g.stamp} onChange={(e) => patchGiven(g.key, { stamp: e.target.value })}>
+                  <option value="">stamp</option>
+                  {stampsFor(g.category).map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <input aria-label="Gross grams given" inputMode="decimal" placeholder="gross g" value={g.gross}
+                  onChange={(e) => patchGiven(g.key, { gross: e.target.value })} style={{ width: 110 }} />
+                <button className="icbtn" aria-label="Remove" onClick={() => setGiven((gs) => gs.filter((x) => x.key !== g.key))}>×</button>
+              </div>
+            ))}
+            <button className="pull" onClick={() => setGiven((gs) => [...gs, { key: nextKey(), category: 'gold', stamp: '', gross: '' }])}>＋ add metal given</button>
+
+            {given.length > 0 && (
               <>
-                <div className="lbl">Metal given to the party</div>
-                {given.map((g) => (
-                  <div key={g.key} className="given-row">
-                    <select aria-label="Metal" value={g.category}
-                      onChange={(e) => { const c = e.target.value as 'gold' | 'silver'; patchGiven(g.key, { category: c, stamp: '' }); }}>
-                      <option value="gold">gold</option><option value="silver">silver</option>
-                    </select>
-                    <select aria-label="Stamp" value={g.stamp} onChange={(e) => patchGiven(g.key, { stamp: e.target.value })}>
-                      <option value="">stamp</option>
-                      {stampsFor(g.category).map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                    <input aria-label="Gross grams given" inputMode="decimal" placeholder="gross g" value={g.gross}
-                      onChange={(e) => patchGiven(g.key, { gross: e.target.value })} style={{ width: 110 }} />
-                    <button className="icbtn" aria-label="Remove" onClick={() => setGiven((gs) => gs.filter((x) => x.key !== g.key))}>×</button>
-                  </div>
-                ))}
-                <button className="pull" onClick={() => setGiven((gs) => [...gs, { key: nextKey(), category: 'gold', stamp: '', gross: '' }])}>＋ add metal given</button>
                 <div className="lbl" style={{ marginTop: 14 }}>Conversion — fine metal</div>
                 <div className="conv">
                   <div className="r"><span className="k">Fine on bill (Au / Ag)</span><span>{fmtFineGrams(totals.gold)} / {fmtFineGrams(totals.silver)} g</span></div>
@@ -248,21 +252,27 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
                 </div>
               </>
             )}
-            {(method === 'cash' || method === 'bank') && (
-              <label className="rz-fld">{method === 'cash' ? 'Cash paid ₹' : 'Paid by bank / UPI ₹'}
-                <input inputMode="decimal" value={cashPaid} onChange={(e) => setCashPaid(e.target.value)} style={{ width: 160 }} />
-              </label>
-            )}
-            {method === 'owing' && <div style={{ color: 'var(--mut)', fontSize: 13 }}>Nothing paid now — the full bill stays owing.</div>}
+
+            <div className="lbl" style={{ marginTop: 14 }}>Cash paid</div>
+            <div className="given-row">
+              <input aria-label="Cash paid ₹" inputMode="decimal" placeholder="₹ 0" value={cashPaid}
+                onChange={(e) => setCashPaid(e.target.value)} style={{ width: 140 }} />
+              <div className="rz-toggle">
+                <button className={cashChannel === 'cash' ? 'on' : ''} aria-pressed={cashChannel === 'cash'}
+                  onClick={() => setCashChannel('cash')}>Cash</button>
+                <button className={cashChannel === 'bank' ? 'on' : ''} aria-pressed={cashChannel === 'bank'}
+                  onClick={() => setCashChannel('bank')}>Bank / UPI</button>
+              </div>
+            </div>
           </div>
 
           <div className="settle-r">
             <div className="lbl">Bill totals — per metal</div>
             <div className="tot">
-              <div className="r"><span className="k">Fine gold</span><span>{fmtFineGrams(totals.gold)} g</span></div>
-              <div className="r"><span className="k">Fine silver</span><span>{fmtFineGrams(totals.silver)} g</span></div>
-              <div className="r"><span className="k">Cash (labour, wastage)</span><span>{fmtPaise(totals.making)}</span></div>
-              {(method === 'cash' || method === 'bank') && <div className="r"><span className="k">Paid now</span><span>{fmtPaise(totals.cash)}</span></div>}
+              <div className="r"><span className="k">Fine gold (incl. wastage)</span><span>{fmtFineGrams(totals.gold)} g</span></div>
+              <div className="r"><span className="k">Fine silver (incl. wastage)</span><span>{fmtFineGrams(totals.silver)} g</span></div>
+              <div className="r"><span className="k">Cash (labour)</span><span>{fmtPaise(totals.making)}</span></div>
+              {cashPaise > 0 && <div className="r"><span className="k">Paid now ({cashChannel === 'bank' ? 'bank / UPI' : 'cash'})</span><span>{fmtPaise(totals.cash)}</span></div>}
               <div className="r big"><span className="k">Total</span><span>{fmtFineGrams(totals.gold)} g Au<br />+ {fmtPaise(totals.making)}</span></div>
             </div>
             <label className="rz-check">

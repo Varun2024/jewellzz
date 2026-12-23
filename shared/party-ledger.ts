@@ -17,6 +17,24 @@ export const ConversionInput = z.object({
 });
 export type ConversionInput = z.infer<typeof ConversionInput>;
 
+// Upfront deposit: the party hands over metal OR cash, and its value is credited
+// to them, auto-converted into the other denomination at the live (editable) rate.
+// Deposit metal → credits cash; deposit cash → credits metal. The credit reduces
+// their dues or builds their advance by sign — no direction toggle needed.
+export const DepositInput = z
+  .object({
+    partyId: z.number().int().positive(),
+    category: z.enum(['gold', 'silver']),
+    stamp: z.string().min(1).max(20),
+    ratePaisePerG: z.number().int().positive(), // per gram of FINE metal; used verbatim
+    metalGrossUg: z.number().int().min(1).optional(), // deposit metal → credits cash
+    cashPaise: z.number().int().min(1).optional(),      // deposit cash  → credits metal
+  })
+  .refine((p) => (p.metalGrossUg === undefined) !== (p.cashPaise === undefined), {
+    message: 'a deposit is exactly one of metal or cash',
+  });
+export type DepositInput = z.infer<typeof DepositInput>;
+
 export const PaymentInput = z
   .object({
     partyId: z.number().int().positive(),

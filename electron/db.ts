@@ -36,3 +36,16 @@ export function closeDb(): void {
     db = null;
   }
 }
+
+// Factory reset: close the DB, delete the file (+ WAL/SHM sidecars) and reopen
+// — which re-runs migrations + seed + ensureOwner, leaving a fresh DB with only
+// the default demo seed (Owner PIN 1234). Gated hard by the caller (owner role +
+// PIN re-entry + confirm phrase). Destructive and irreversible.
+export function resetDb(): void {
+  const p = dbPath();
+  closeDb();
+  for (const f of [p, `${p}-wal`, `${p}-shm`]) {
+    try { fs.unlinkSync(f); } catch { /* sidecar may not exist */ }
+  }
+  openDb();
+}
