@@ -6,10 +6,22 @@ import { CH, ItemInput, StockAdjustInput, type Item } from '../../shared/ipc';
 import { camelize } from '../mappers';
 import { ON_HAND_SQL } from '../inventory';
 import { on, audit } from './_shared';
+import fs from 'node:fs';
+import path from 'node:path';
+import { photosDir } from '../photos';
+
+// Everything that records a design in the books. A design named in any of these is history and stays.
+const ITEM_HISTORY: ReadonlyArray<[table: string, what: string]> = [
+  ['stock_lots', 'received stock'], ['pieces', 'tagged pieces'], ['stock_ledger', 'stock movements'],
+  ['sale_items', 'sale bills'], ['purchase_items', 'purchase bills'], ['stock_adjustments', 'stock adjustments'],
+  ['approval_items', 'approval slips'], ['karigar_receipt_items', 'karigar receipts'],
+];
 
 export function register(ipc: IpcMain): void {
   on(ipc, CH.itemsList, null, () =>
-    getDb().prepare(`SELECT i.*, ${ON_HAND_SQL} FROM items i ORDER BY i.name`).all().map((r) => camelize<Item>(r)),
+    getDb().prepare(`SELECT i.*, ${ON_HAND_SQL},
+         (SELECT filename FROM item_photos WHERE item_id = i.id ORDER BY position, id LIMIT 1) AS primaryPhoto
+       FROM items i ORDER BY i.name`).all().map((r) => camelize<Item>(r)),
   );
 
   on(ipc, CH.itemsCreate, ItemInput, (p) => {
@@ -59,12 +71,23 @@ export function register(ipc: IpcMain): void {
     },
   );
 
+  // Delete a design everywhere: its photos (rows and files), collection links and search entry go with it.
+  // Refused when the design appears in stock or on any bill, since deleting it would break those records.
   on(ipc, CH.itemsDelete, z.object({ id: z.number().int() }), ({ id }) => {
     const db = getDb();
-    const before = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
+    const before = db.prepare('SELECT * FROM items WHERE id = ?').get(id) as { name: string } | undefined;
     if (!before) return { ok: false };
-    db.prepare('DELETE FROM items WHERE id = ?').run(id);
-    audit('item', id, 'delete', before, null);
+    const used = ITEM_HISTORY.filter(([table]) => db.prepare(`SELECT 1 FROM ${table} WHERE item_id = ? LIMIT 1`).get(id)).map(([, what]) => what);
+    if (used.length > 0) {
+      throw new Error(`"${before.name}" cannot be deleted: it is used in ${used.join(', ')}. Its history has to stay in the books.`);
+    }
+    const files = (db.prepare('SELECT filename FROM item_photos WHERE item_id = ?').all(id) as { filename: string }[]).map((r) => r.filename);
+    db.transaction(() => {
+      db.prepare('DELETE FROM items WHERE id = ?').run(id); // photos + collection links cascade
+      audit('item', id, 'delete', before, null);
+    })();
+    // files only after the row is gone for good; a leftover file is harmless, a missing one is not
+    for (const f of files) { try { fs.unlinkSync(path.join(photosDir(), path.basename(f))); } catch { /* already gone */ } }
     return { ok: true };
   });
 

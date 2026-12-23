@@ -1,9 +1,9 @@
 /* One bill line of the Receive flow: design → stamp → gross/less → net→fine, labour, bhav. */
 
-import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { CH, invoke } from '@/lib/ipc';
-import { errText } from '@/lib/useAsync';
-import { fmtFineGrams, fmtGrams, fmtPaise } from '@/lib/format';
+import { useState, Fragment, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { fmtFineGrams, fmtGrams, fmtPaise, rupeesToPaise } from '@/lib/format';
+import { Picker } from '@/components/ui';
+import { DesignModal } from '../masters/DesignModal';
 import { fineWithWastageUg, stampsFor } from '@shared/purity';
 import type { Item } from '@shared/ipc';
 import { labourPaise, type LabourMode } from '@shared/labour';
@@ -20,7 +20,14 @@ export interface LineDraft {
   labourMode: LabourMode;
   pcs: string;     // piece count, only used by the ₹/pc formula
   bhav: string | null; // rupees/g override; null = use the live rate
+  /** Stones bought with the line (owed as cash); null = none. `ct` is the quantity in the chosen unit, as typed. */
+  stone: StoneDraft | null;
 }
+
+export type StoneUnit = 'ct' | 'g' | 'pcs';
+export interface StoneDraft { unit: StoneUnit; ct: string; rate: string; shape: string; colour: string; clarity: string }
+export const EMPTY_STONE: StoneDraft = { unit: 'ct', ct: '', rate: '', shape: '', colour: '', clarity: '' };
+const STONE_UNIT_LABEL: Record<StoneUnit, string> = { ct: 'carats', g: 'grams', pcs: 'pieces' };
 
 export const isMetal = (c: string | undefined) => c === 'gold' || c === 'silver';
 const posNum = (s: string): number => { const n = Number(s); return s.trim() !== '' && Number.isFinite(n) && n > 0 ? n : 0; };
@@ -34,13 +41,20 @@ export function labourPaiseOf(line: LineDraft, netUg: number, bhavRupees: string
     bhavRupees: posNum(bhavRupees),
   });
 }
+const UG_PER_CT = 200_000;
+/** Stone weight (µg) and value (paise) of a line; zeros when it carries none or the entry is not a number. */
+export function stoneOf(line: LineDraft): { wtUg: number; paise: number; pcs: number } {
+  if (!line.stone) return { wtUg: 0, paise: 0, pcs: 0 };
+  const qty = posNum(line.stone.ct);
+  // stones counted by the piece carry no weight
+  const wtUg = line.stone.unit === 'ct' ? Math.round(qty * UG_PER_CT) : line.stone.unit === 'g' ? Math.round(qty * 1_000_000) : 0;
+  return { wtUg, paise: rupeesToPaise(qty * posNum(line.stone.rate)), pcs: line.stone.unit === 'pcs' ? Math.round(qty) : 0 };
+}
 /** Typed wastage percent → basis points (0 when blank or invalid). */
 export const wastageBpOf = (s: string): number => {
   const n = Number(s);
   return s.trim() !== '' && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
 };
-const ndInput = { border: '1px solid var(--line)', borderRadius: 7, padding: '6px 8px', fontFamily: 'inherit' } as const;
-
 interface Props {
   line: LineDraft;
   items: Item[];
@@ -54,48 +68,9 @@ interface Props {
   onEnterAddLine?: () => void;
 }
 
-function NewDesign({ onCreated, onCancel }: { onCreated: (it: Item) => void; onCancel: () => void }) {
-  const [sku, setSku] = useState('');
-  const [name, setName] = useState('');
-  const [category, setCategory] = useState<Item['category']>('gold');
-  const [stamp, setStamp] = useState('22k');
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function create() {
-    setBusy(true); setErr(null);
-    try {
-      const it = await invoke<Item>(CH.itemsCreate, {
-        sku: sku.trim(), name: name.trim(), category, unit: 'gms',
-        stamp: isMetal(category) ? stamp : null,
-        labourMode: 'per_gram', wastageMode: 'pct',
-      });
-      onCreated(it);
-    } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
-  }
-
-  return (
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '6px 0' }}>
-      <input placeholder="SKU" value={sku} onChange={(e) => setSku(e.target.value)} style={{ ...ndInput, width: 90 }} />
-      <input placeholder="Design name" value={name} onChange={(e) => setName(e.target.value)} style={{ ...ndInput, width: 160 }} />
-      <select value={category} style={ndInput}
-        onChange={(e) => { const c = e.target.value as Item['category']; setCategory(c); setStamp(stampsFor(c)[0] ?? ''); }}>
-        {(['gold', 'silver', 'stone', 'artificial'] as const).map((c) => <option key={c} value={c}>{c}</option>)}
-      </select>
-      {isMetal(category) && (
-        <select value={stamp} onChange={(e) => setStamp(e.target.value)} style={ndInput}>
-          {stampsFor(category).map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-      )}
-      <button className="pull" style={{ margin: 0 }} disabled={busy || !sku.trim() || !name.trim()} onClick={() => void create()}>Create</button>
-      <button className="icbtn" onClick={onCancel} aria-label="Cancel">×</button>
-      {err && <span className="lines warn" style={{ width: '100%' }}>{err}</span>}
-    </div>
-  );
-}
-
 export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemove, onItemCreated, isLast, onEnterAddLine }: Props) {
-  const [creating, setCreating] = useState(false);
+  // null = closed; a string = the popup is open, seeded with what was typed in the search list
+  const [creating, setCreating] = useState<string | null>(null);
   const metal = isMetal(line.item?.category);
   const wastageBp = metal ? wastageBpOf(line.wastage) : 0;
   const fine = line.item && metal && line.stamp ? fineWithWastageUg(netUg, line.item.category, line.stamp, wastageBp) : 0;
@@ -104,9 +79,8 @@ export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemov
   const itemWastage = (it: Item | null) =>
     it && isMetal(it.category) && it.wastageMode === 'pct' && it.wastagePurchaseValue > 0 ? String(it.wastagePurchaseValue / 100) : '';
 
-  function pick(id: string) {
-    if (id === 'new') { setCreating(true); return; }
-    const it = items.find((i) => i.id === Number(id)) ?? null;
+  function pick(id: number | null) {
+    const it = items.find((i) => i.id === id) ?? null;
     onChange({
       item: it, stamp: it && isMetal(it.category) ? it.stamp ?? '' : '', bhav: null, wastage: itemWastage(it),
       // the design's own purchase labour (stored ×100) and its formula prefill the line
@@ -114,27 +88,29 @@ export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemov
     });
   }
 
-  // Enter in any field of the last row appends a new line (skipped while the
-  // inline "new design" editor is open, where Enter belongs to that form).
+  // Enter adds a new line only from the LAST input of the LAST row, so Enter elsewhere
+  // (picking a design, moving through the weights) never spawns an empty line.
   function onKey(e: ReactKeyboardEvent<HTMLTableRowElement>) {
-    if (e.key === 'Enter' && isLast && !creating && onEnterAddLine) {
-      e.preventDefault();
-      onEnterAddLine();
-    }
+    if (e.key !== 'Enter' || !isLast || !onEnterAddLine) return;
+    const inputs = document.querySelectorAll<HTMLInputElement>(`tr[data-line="${line.key}"] input:not([disabled])`);
+    if (inputs.length === 0 || e.target !== inputs[inputs.length - 1]) return;
+    e.preventDefault();
+    onEnterAddLine();
   }
 
+  const stone = stoneOf(line);
+
   return (
-    <tr onKeyDown={onKey}>
+    <Fragment>
+    <tr onKeyDown={onKey} data-line={line.key}>
       <td>
-        {creating ? (
-          <NewDesign onCancel={() => setCreating(false)}
-            onCreated={(it) => { setCreating(false); onItemCreated(it); onChange({ item: it, stamp: it.stamp ?? '', bhav: null }); }} />
-        ) : (
-          <select aria-label="Design" value={line.item?.id ?? ''} onChange={(e) => pick(e.target.value)}>
-            <option value="">Pick design…</option>
-            {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.sku})</option>)}
-            <option value="new">+ New design…</option>
-          </select>
+        <Picker ariaLabel="Design" placeholder="Pick design…" thumbs
+          options={items.map((i) => ({ id: i.id, label: i.name, sub: `${i.sku} · ${i.category}${i.stamp ? ` ${i.stamp}` : ''}`, thumb: i.primaryPhoto, category: i.category }))}
+          value={line.item?.id ?? null} onChange={pick}
+          onCreate={(typed) => setCreating(typed)} createLabel="New design" />
+        {creating !== null && (
+          <DesignModal initialName={creating} onClose={() => setCreating(null)}
+            onCreated={(it) => { setCreating(null); onItemCreated(it); onChange({ item: it, stamp: it.stamp ?? '', bhav: null }); }} />
         )}
       </td>
       <td>
@@ -175,7 +151,35 @@ export function ReceiveLineRow({ line, items, autoBhav, netUg, onChange, onRemov
         ) : <span style={{ color: 'var(--mut)' }}>—</span>}
         {metal && !autoBhav && line.bhav === null && <small className="warn">no rate — enter bhav</small>}
       </td>
-      <td><button className="icbtn" aria-label="Remove line" onClick={onRemove}>×</button></td>
+      <td style={{ whiteSpace: 'nowrap' }}>
+        <button className="pull" style={{ margin: 0 }} aria-pressed={!!line.stone}
+          onClick={() => onChange({ stone: line.stone ? null : { ...EMPTY_STONE } })}>{line.stone ? '− stone' : '＋ stone'}</button>
+        <button className="icbtn" aria-label="Remove line" onClick={onRemove}>×</button>
+      </td>
     </tr>
+    {line.stone && (
+      <tr onKeyDown={onKey} data-line={line.key}>
+        <td colSpan={9}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: 'var(--mut)' }}>
+            stones on this line
+            <select aria-label="Stone unit" value={line.stone.unit} onChange={(e) => onChange({ stone: { ...line.stone!, unit: e.target.value as StoneUnit } })}>
+              <option value="ct">by carat</option><option value="g">by gram</option><option value="pcs">by piece</option>
+            </select>
+            <input aria-label={`Stone ${STONE_UNIT_LABEL[line.stone.unit]}`} inputMode="decimal" placeholder={STONE_UNIT_LABEL[line.stone.unit]} value={line.stone.ct} style={{ width: 90 }}
+              onChange={(e) => onChange({ stone: { ...line.stone!, ct: e.target.value } })} />
+            <input aria-label={`Stone rate rupees per ${line.stone.unit}`} inputMode="decimal" placeholder={`₹ / ${line.stone.unit === 'pcs' ? 'pc' : line.stone.unit}`} value={line.stone.rate} style={{ width: 110 }}
+              onChange={(e) => onChange({ stone: { ...line.stone!, rate: e.target.value } })} />
+            <input aria-label="Stone shape" placeholder="shape" value={line.stone.shape} maxLength={40} style={{ width: 90 }}
+              onChange={(e) => onChange({ stone: { ...line.stone!, shape: e.target.value } })} />
+            <input aria-label="Stone colour" placeholder="colour" value={line.stone.colour} maxLength={40} style={{ width: 80 }}
+              onChange={(e) => onChange({ stone: { ...line.stone!, colour: e.target.value } })} />
+            <input aria-label="Stone clarity" placeholder="clarity" value={line.stone.clarity} maxLength={40} style={{ width: 80 }}
+              onChange={(e) => onChange({ stone: { ...line.stone!, clarity: e.target.value } })} />
+            <span>= <b>{fmtPaise(stone.paise)}</b> owed as cash</span>
+          </div>
+        </td>
+      </tr>
+    )}
+    </Fragment>
   );
 }

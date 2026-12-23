@@ -4,6 +4,16 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { runMigrations, seedIfEmpty } from '../db/migrator';
 import { ensureOwner } from './auth';
+import { setPurityTable } from '../shared/purity';
+
+export const PURITY_KEY = 'purity_table';
+/** Load the shop's stamp/purity table from settings into the shared purity module. */
+export function loadPurity(d: Database.Database): void {
+  const row = d.prepare('SELECT value FROM settings WHERE key = ?').get(PURITY_KEY) as { value: string } | undefined;
+  let parsed: unknown = null;
+  try { parsed = row ? JSON.parse(row.value) : null; } catch { parsed = null; }
+  setPurityTable(parsed);
+}
 
 let db: Database.Database | null = null;
 
@@ -22,6 +32,7 @@ export function openDb(): Database.Database {
   runMigrations(db);
   seedIfEmpty(db);
   ensureOwner(db);
+  loadPurity(db);
   return db;
 }
 

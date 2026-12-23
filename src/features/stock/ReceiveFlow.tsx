@@ -1,15 +1,17 @@
 /* Receive — stock-in bill. Collects a ReceiveInput; all ledger/sign math lives in postReceive (electron/receive.ts).
  * The "balance after" panel is display-only. Pot sign: negative = the shop owes the party. */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { fmtFineGrams, fmtPaise, gramsToUg, rupeesToPaise } from '@/lib/format';
 import { fineWeightUg, fineWithWastageUg, stampsFor } from '@shared/purity';
 import type { Item, Party, MetalRate } from '@shared/ipc';
 import type { PartyPots } from '@shared/party-ledger';
-import type { ReceiveInput } from '@shared/receive';
-import { ReceiveLineRow, isMetal, wastageBpOf, labourPaiseOf, type LineDraft } from './ReceiveLineRow';
+import { taxableFromInclusive, type ReceiveInput, type ReceiveBillDetail } from '@shared/receive';
+import { ReceiveLineRow, isMetal, wastageBpOf, labourPaiseOf, stoneOf, EMPTY_STONE, type LineDraft } from './ReceiveLineRow';
+import { Picker } from '@/components/ui';
+import { PartyModal } from '../masters/PartyModal';
 
 type Method = ReceiveInput['settlement']['method'];
 interface GivenDraft { key: number; category: 'gold' | 'silver'; stamp: string; gross: string }
@@ -32,7 +34,7 @@ const toPaise = (s: string) => (s.trim() === '' ? 0 : rupeesToPaise(Number(s)));
 const validNum = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const isoToSec = (d: string) => Math.floor(new Date(`${d}T00:00:00`).getTime() / 1000);
-const emptyLine = (key: number): LineDraft => ({ key, item: null, stamp: '', gross: '', less: '', wastage: '', making: '', labourMode: 'per_gram', pcs: '', bhav: null });
+const emptyLine = (key: number): LineDraft => ({ key, item: null, stamp: '', gross: '', less: '', wastage: '', making: '', labourMode: 'per_gram', pcs: '', bhav: null, stone: null });
 
 /** 24K gold / 999 silver rate in ₹/g as a string, or '' when none is set. */
 function autoBhavFor(category: string | undefined, rates: MetalRate[]): string {
@@ -41,29 +43,68 @@ function autoBhavFor(category: string | undefined, rates: MetalRate[]): string {
   return r ? String(r.ratePaisePerG / 100) : '';
 }
 
-export function ReceiveFlow({ onDone }: { onDone: () => void }) {
-  const [partyId, setPartyId] = useState<number | null>(null);
-  const [billNo, setBillNo] = useState('');
-  const [date, setDate] = useState(todayIso);
-  const [gst, setGst] = useState(false);
+/** A whole number of units as typed text, trimmed of trailing zeros ('' for zero). */
+const numText = (n: number, dp: number): string => (n > 0 ? String(Number(n.toFixed(dp))) : '');
+
+/** Lines of a cancelled bill, reopened for correction. Labour comes back as a ₹/g rate that gives the billed amount. */
+function linesFrom(d: ReceiveBillDetail, items: Item[]): LineDraft[] {
+  return d.lots.map((l, i) => {
+    const netG = (l.receivedWtUg - l.panniWtUg) / 1_000_000;
+    const qty = l.stoneUnit === 'pcs' ? l.stonePcs : l.stoneUnit === 'g' ? l.stoneWtUg / 1_000_000 : l.stoneWtUg / 200_000;
+    return {
+      key: i + 1, item: items.find((it) => it.id === l.itemId) ?? null, stamp: l.stamp ?? '',
+      gross: numText(l.receivedWtUg / 1_000_000, 5), less: numText(l.panniWtUg / 1_000_000, 5),
+      wastage: numText(l.wastageBp / 100, 2), labourMode: 'per_gram', making: netG > 0 ? numText(l.makingPaise / 100 / netG, 4) : '', pcs: '',
+      bhav: l.purchaseBhavPaise > 0 ? String(l.purchaseBhavPaise / 100) : null,
+      stone: l.stonePaise > 0 || l.stoneWtUg > 0 || l.stonePcs > 0
+        ? { ...EMPTY_STONE, unit: l.stoneUnit, ct: numText(qty, 5), rate: qty > 0 ? numText(l.stonePaise / 100 / qty, 4) : '',
+            shape: l.stoneShape ?? '', colour: l.stoneColour ?? '', clarity: l.stoneClarity ?? '' }
+        : null,
+    };
+  });
+}
+
+export function ReceiveFlow({ onDone, correct }: { onDone: () => void; correct?: ReceiveBillDetail }) {
+  const [partyId, setPartyId] = useState<number | null>(correct?.bill.partyId ?? null);
+  // a number the shop issued itself is not carried over: the corrected bill takes the next one
+  const [billNo, setBillNo] = useState(correct && !/^RCV-\d+$/.test(correct.bill.billNo) ? correct.bill.billNo : '');
+  const [date, setDate] = useState(() => (correct ? new Date(correct.bill.billDate * 1000).toLocaleDateString('en-CA') : todayIso()));
+  const [gst, setGst] = useState(correct?.bill.docType === 'gst');
+  // true = the value typed in the GST strip already includes the tax
+  const [gstIncl, setGstIncl] = useState(false);
   const [lines, setLines] = useState<LineDraft[]>([emptyLine(1)]);
   // Settlement is simultaneous: give metal and/or pay cash at once. "Leave owing"
   // is simply the state where nothing is settled yet, shown as a default-on box.
   const [given, setGiven] = useState<GivenDraft[]>([]);
   const [cashPaid, setCashPaid] = useState('');
-  const [cashChannel, setCashChannel] = useState<'cash' | 'bank'>('cash');
+  const [bankPaid, setBankPaid] = useState('');
   const [includeMetalPref, setIncludeMetal] = useState(true);
   const [seq, setSeq] = useState(2);
   const [itemRev, setItemRev] = useState(0);
+  // GST bill fields. taxable: null = follow the bill lines; any edit is kept verbatim.
+  const [taxableEdit, setTaxableEdit] = useState<string | null>(null);
+  const [gstPct, setGstPct] = useState('3');
+  // party popup: 'new' (seeded with the typed name) or 'edit' the picked supplier (to add a GSTIN)
+  const [partyModal, setPartyModal] = useState<{ mode: 'new'; name: string } | { mode: 'edit' } | null>(null);
 
   const parties = useAsync<Party[]>(() => invoke(CH.partiesList), []);
   const items = useAsync<Item[]>(() => invoke(CH.itemsList), [itemRev]);
   const rates = useAsync<MetalRate[]>(() => invoke(CH.ratesList), []);
   const pots = useAsync<PartyPots | null>(
     () => (partyId ? invoke(CH.partyPots, { partyId }) : Promise.resolve(null)), [partyId]);
-  const post = useMutation<ReceiveInput, { billId: number }>((p) => invoke(CH.receivePost, p));
+  const nextNo = useAsync<{ billNo: string }>(() => invoke(CH.receiveNextNo), []);
+  const post = useMutation<ReceiveInput, { billId: number; billNo: string }>((p) => invoke(CH.receivePost, p));
+
+  // correction: the cancelled bill's lines load once the designs are in
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!correct || seeded.current || !items.data) return;
+    seeded.current = true;
+    setLines(linesFrom(correct, items.data)); setSeq(correct.lots.length + 1);
+  }, [correct, items.data]);
 
   const suppliers = (parties.data ?? []).filter((p) => p.role !== 'customer');
+  const party = (parties.data ?? []).find((p) => p.id === partyId) ?? null;
   const nextKey = () => { setSeq((s) => s + 1); return seq; };
   const patchLine = (key: number, patch: Partial<LineDraft>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -74,10 +115,11 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
   const labourOf = (l: LineDraft) => labourPaiseOf(l, netOf(l), l.bhav ?? autoBhavFor(l.item?.category, rates.data ?? []));
 
   const cashPaise = validNum(cashPaid) ? toPaise(cashPaid) : 0;
-  const owing = given.length === 0 && cashPaise === 0;
-  // Derived settlement method for the payload: cash/bank channel when cash is paid,
-  // else metal when metal is given, else nothing settled (leave owing).
-  const method: Method = cashPaise > 0 ? cashChannel : given.length > 0 ? 'metal' : 'owing';
+  const bankPaise = validNum(bankPaid) ? toPaise(bankPaid) : 0;
+  const owing = given.length === 0 && cashPaise === 0 && bankPaise === 0;
+  // Derived settlement method for the payload: 'cash' when any money is paid (cash and bank
+  // travel as separate amounts), else metal when metal is given, else leave owing.
+  const method: Method = cashPaise + bankPaise > 0 ? 'cash' : given.length > 0 ? 'metal' : 'owing';
 
   // Metal on the bill (or given back) must always record its obligation: lock includeMetal on.
   const metalLocked = given.length > 0 || lines.some((l) => !!l.item && isMetal(l.item.category));
@@ -85,36 +127,54 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
 
   // Bill totals, display only (backend derives its own).
   const totals = useMemo(() => {
-    let gold = 0, silver = 0, making = 0, netGold = 0, netSilver = 0;
+    let gold = 0, silver = 0, making = 0, netGold = 0, netSilver = 0, stones = 0, metalValue = 0;
     for (const l of lines) {
       making += labourOf(l);
+      stones += stoneOf(l).paise;
       const c = l.item?.category;
       if (c !== 'gold' && c !== 'silver') continue;
       const net = Math.max(0, netOf(l));
       // fine OWED on the bill: wastage is added to purity (metal, not cash)
       const f = l.stamp ? fineWithWastageUg(net, c, l.stamp, wastageBpOf(l.wastage)) : 0;
       if (c === 'gold') { gold += f; netGold += net; } else { silver += f; netSilver += net; }
+      const bhav = Number(l.bhav ?? autoBhavFor(c, rates.data ?? []));
+      if (Number.isFinite(bhav) && bhav > 0) metalValue += Math.round((f * rupeesToPaise(bhav)) / 1_000_000);
     }
     let givenGold = 0, givenSilver = 0;
     for (const g of given) {
       const f = g.stamp ? fineWeightUg(toUg(g.gross), g.category, g.stamp) : 0;
       if (g.category === 'gold') givenGold += f; else givenSilver += f;
     }
-    const cash = validNum(cashPaid) ? toPaise(cashPaid) : 0;
-    return { gold, silver, making, netGold, netSilver, givenGold, givenSilver, cash };
+    const cash = (validNum(cashPaid) ? toPaise(cashPaid) : 0) + (validNum(bankPaid) ? toPaise(bankPaid) : 0);
+    return { gold, silver, making, stones, metalValue, netGold, netSilver, givenGold, givenSilver, cash };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, given, cashPaid, rates.data]);
+  }, [lines, given, cashPaid, bankPaid, rates.data]);
+
+  // GST bill: taxable value defaults to what the lines add up to (metal at bhav + labour + stones).
+  const autoTaxable = totals.metalValue + totals.making + totals.stones;
+  const gstBp = validNum(gstPct) ? Math.round(Number(gstPct || 0) * 100) : 0;
+  const enteredPaise = taxableEdit === null ? autoTaxable : validNum(taxableEdit) ? toPaise(taxableEdit) : 0;
+  // inclusive: the typed value carries the tax, so the taxable part is worked back out of it
+  const taxablePaise = gstIncl ? taxableFromInclusive(enteredPaise, gstBp) : enteredPaise;
+  const gstPaise = gst ? Math.round((taxablePaise * gstBp) / 10000) : 0;
+  // everything on the bill that is owed as cash
+  const cashOwed = totals.making + totals.stones + gstPaise;
 
   // Receiving credits the party (shop owes more → more negative); metal given / cash paid debit it back.
   const after = pots.data && {
     goldFineUg: pots.data.goldFineUg - (includeMetal ? totals.gold - totals.givenGold : 0),
     silverFineUg: pots.data.silverFineUg - (includeMetal ? totals.silver - totals.givenSilver : 0),
-    cashPaise: pots.data.cashPaise - totals.making + totals.cash,
+    cashPaise: pots.data.cashPaise - cashOwed + totals.cash,
   };
 
   function problem(): string | null {
     if (!partyId) return 'Pick a party.';
-    if (!billNo.trim()) return 'Enter the bill / challan number.';
+    if (gst) {
+      if (!party?.gstin?.trim()) return 'GST bill: this supplier has no GSTIN — add it first.';
+      if (taxableEdit !== null && (!validNum(taxableEdit) || taxableEdit.trim() === '')) return 'GST bill: enter the taxable value.';
+      if (taxablePaise < 1) return 'GST bill: taxable value is zero — enter it, or set the bhav on the lines.';
+      if (!validNum(gstPct) || gstPct.trim() === '' || gstBp > 2800) return 'GST bill: enter the GST rate.';
+    }
     for (const [i, l] of lines.entries()) {
       const n = `Line ${i + 1}: `;
       if (!l.item) return `${n}pick a design.`;
@@ -122,11 +182,13 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
       if (toUg(l.gross) < 1) return `${n}enter gross weight.`;
       if (toUg(l.less) >= toUg(l.gross)) return `${n}less must be below gross.`;
       if (isMetal(l.item.category) && !stampsFor(l.item.category).includes(l.stamp)) return `${n}pick a stamp.`;
+      if (l.stone && (![l.stone.ct, l.stone.rate].every(validNum) || !(Number(l.stone.ct) > 0))) return `${n}enter the stone quantity, or remove the stone.`;
     }
     for (const g of given) {
       if (!validNum(g.gross) || toUg(g.gross) < 1 || !stampsFor(g.category).includes(g.stamp)) return 'Metal given: enter stamp and weight.';
     }
     if (cashPaid.trim() !== '' && (!validNum(cashPaid) || toPaise(cashPaid) < 1)) return 'Enter a valid cash amount, or clear it.';
+    if (bankPaid.trim() !== '' && (!validNum(bankPaid) || toPaise(bankPaid) < 1)) return 'Enter a valid bank amount, or clear it.';
     return null;
   }
   const err = problem();
@@ -139,6 +201,8 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
       billNo: billNo.trim(),
       docType: gst ? 'gst' : 'challan',
       billDate: sec,
+      ...(gst ? { gst: { taxablePaise, gstBp } } : {}),
+      ...(correct ? { replacesBillId: correct.bill.id } : {}),
       lines: lines.map((l) => ({
         itemId: l.item!.id,
         stamp: isMetal(l.item!.category) ? l.stamp : null,
@@ -148,10 +212,15 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
         purchaseBhavPaise: isMetal(l.item!.category) ? toPaise(l.bhav ?? autoBhavFor(l.item!.category, rates.data ?? [])) : 0,
         makingPaise: labourOf(l),
         wastageBp: isMetal(l.item!.category) ? wastageBpOf(l.wastage) : 0,
+        ...(l.stone ? {
+          stoneWtUg: stoneOf(l).wtUg, stonePaise: stoneOf(l).paise, stoneUnit: l.stone.unit, stonePcs: stoneOf(l).pcs,
+          stoneShape: l.stone.shape.trim() || undefined, stoneColour: l.stone.colour.trim() || undefined, stoneClarity: l.stone.clarity.trim() || undefined,
+        } : {}),
       })),
       settlement: {
         metalGiven: includeMetal ? given.map((g) => ({ category: g.category, stamp: g.stamp, grossUg: toUg(g.gross) })) : [],
         cashPaidPaise: cashPaise,
+        bankPaidPaise: bankPaise,
         method,
         includeMetal,
       },
@@ -173,21 +242,29 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
       {pots.error && <div className="jz-alert">{pots.error}</div>}
       {post.error && <div className="jz-alert">{post.error}</div>}
 
+      {partyModal && (
+        <PartyModal
+          {...(partyModal.mode === 'edit' && party ? { party } : { initialName: partyModal.mode === 'new' ? partyModal.name : '', defaultRole: 'supplier' as const })}
+          onClose={() => setPartyModal(null)}
+          onSaved={(p) => { setPartyModal(null); setPartyId(p.id); void parties.reload(); }} />
+      )}
+
       <div className="rz-frame">
         <div className="rz-head">
           <div className="rz-party">
-            <select aria-label="Party" value={partyId ?? ''}
-              onChange={(e) => setPartyId(e.target.value ? Number(e.target.value) : null)}>
-              <option value="">Pick supplier…</option>
-              {suppliers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+            <Picker ariaLabel="Supplier" placeholder="Pick supplier…" value={partyId} onChange={setPartyId}
+              options={suppliers.map((p) => ({ id: p.id, label: p.name, sub: [p.role, p.phone, p.gstin].filter(Boolean).join(' · ') }))}
+              onCreate={(typed) => setPartyModal({ mode: 'new', name: typed })} createLabel="New supplier" />
             {pots.loading && partyId ? <div className="rz-bal"><span className="chip"><span className="k">loading…</span></span></div>
               : pots.data ? <BalChips goldFineUg={pots.data.goldFineUg} silverFineUg={pots.data.silverFineUg} cashPaise={pots.data.cashPaise} />
               : null}
           </div>
           <div className="spacer" />
           <label className="rz-fld">date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
-          <label className="rz-fld">bill / challan<input value={billNo} maxLength={40} onChange={(e) => setBillNo(e.target.value)} /></label>
+          <label className="rz-fld">bill / challan no.
+            <input value={billNo} maxLength={40} placeholder={nextNo.data ? `auto · ${nextNo.data.billNo}` : 'auto'}
+              title="Leave blank to use the shop's next running number" onChange={(e) => setBillNo(e.target.value)} />
+          </label>
           <div className="rz-fld">tax
             <div className="rz-toggle">
               <button className={gst ? '' : 'on'} aria-pressed={!gst} onClick={() => setGst(false)}>Non-GST</button>
@@ -195,6 +272,35 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
             </div>
           </div>
         </div>
+
+        {gst && (
+          <div className="rz-gst">
+            <span className="rz-fld">supplier GSTIN
+              {party?.gstin?.trim()
+                ? <b className="mono">{party.gstin}</b>
+                : <button className="pull" style={{ margin: 0 }} disabled={!party} onClick={() => setPartyModal({ mode: 'edit' })}>
+                    {party ? '＋ add GSTIN' : 'pick a supplier'}
+                  </button>}
+            </span>
+            <label className="rz-fld">{gstIncl ? 'bill value ₹ (incl. GST)' : 'taxable value ₹'}
+              <input aria-label="Taxable value rupees" inputMode="decimal" value={taxableEdit ?? (autoTaxable > 0 ? String(Math.round(autoTaxable / 100)) : '')}
+                onChange={(e) => setTaxableEdit(e.target.value)} />
+            </label>
+            {taxableEdit !== null && <button className="pull" style={{ margin: 0 }} onClick={() => setTaxableEdit(null)}>use bill lines</button>}
+            <label className="rz-fld">GST %
+              <input aria-label="GST percent" inputMode="decimal" value={gstPct} onChange={(e) => setGstPct(e.target.value)} style={{ width: 70 }} />
+            </label>
+            <div className="rz-fld">the value
+              <div className="rz-toggle">
+                <button className={gstIncl ? '' : 'on'} aria-pressed={!gstIncl} onClick={() => setGstIncl(false)}>excludes GST</button>
+                <button className={gstIncl ? 'on' : ''} aria-pressed={gstIncl} onClick={() => setGstIncl(true)}>includes GST</button>
+              </div>
+            </div>
+            {gstIncl && <span className="rz-fld">taxable<b className="mono">{fmtPaise(taxablePaise)}</b></span>}
+            <span className="rz-fld">tax owed<b className="mono">{fmtPaise(gstPaise)}</b></span>
+            <span className="rz-fld">HSN on the lines comes from each design</span>
+          </div>
+        )}
 
         <table className="lines">
           <thead><tr>
@@ -217,10 +323,10 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
 
         <div className="rz-settle">
           <div className="settle-l">
-            <div className="lbl">Settlement — give metal and / or pay cash</div>
+            <div className="lbl">Settlement — give metal and / or pay cash, bank or both</div>
             <label className="rz-check" style={{ marginBottom: 10 }}>
               <input type="checkbox" checked={owing}
-                onChange={() => { if (!owing) { setGiven([]); setCashPaid(''); } }} />
+                onChange={() => { if (!owing) { setGiven([]); setCashPaid(''); setBankPaid(''); } }} />
               Leave owing{owing ? ' — nothing settled now, the full bill stays owing' : ' (clears the entries below)'}
             </label>
 
@@ -253,16 +359,16 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
               </>
             )}
 
-            <div className="lbl" style={{ marginTop: 14 }}>Cash paid</div>
+            <div className="lbl" style={{ marginTop: 14 }}>Money paid now</div>
             <div className="given-row">
+              <span className="k" style={{ minWidth: 76 }}>Cash</span>
               <input aria-label="Cash paid ₹" inputMode="decimal" placeholder="₹ 0" value={cashPaid}
                 onChange={(e) => setCashPaid(e.target.value)} style={{ width: 140 }} />
-              <div className="rz-toggle">
-                <button className={cashChannel === 'cash' ? 'on' : ''} aria-pressed={cashChannel === 'cash'}
-                  onClick={() => setCashChannel('cash')}>Cash</button>
-                <button className={cashChannel === 'bank' ? 'on' : ''} aria-pressed={cashChannel === 'bank'}
-                  onClick={() => setCashChannel('bank')}>Bank / UPI</button>
-              </div>
+            </div>
+            <div className="given-row">
+              <span className="k" style={{ minWidth: 76 }}>Bank / UPI</span>
+              <input aria-label="Bank or UPI paid ₹" inputMode="decimal" placeholder="₹ 0" value={bankPaid}
+                onChange={(e) => setBankPaid(e.target.value)} style={{ width: 140 }} />
             </div>
           </div>
 
@@ -271,9 +377,12 @@ export function ReceiveFlow({ onDone }: { onDone: () => void }) {
             <div className="tot">
               <div className="r"><span className="k">Fine gold (incl. wastage)</span><span>{fmtFineGrams(totals.gold)} g</span></div>
               <div className="r"><span className="k">Fine silver (incl. wastage)</span><span>{fmtFineGrams(totals.silver)} g</span></div>
-              <div className="r"><span className="k">Cash (labour)</span><span>{fmtPaise(totals.making)}</span></div>
-              {cashPaise > 0 && <div className="r"><span className="k">Paid now ({cashChannel === 'bank' ? 'bank / UPI' : 'cash'})</span><span>{fmtPaise(totals.cash)}</span></div>}
-              <div className="r big"><span className="k">Total</span><span>{fmtFineGrams(totals.gold)} g Au<br />+ {fmtPaise(totals.making)}</span></div>
+              <div className="r"><span className="k">Labour</span><span>{fmtPaise(totals.making)}</span></div>
+              {totals.stones > 0 && <div className="r"><span className="k">Stones</span><span>{fmtPaise(totals.stones)}</span></div>}
+              {gst && <div className="r"><span className="k">GST {gstPct || 0}% on {fmtPaise(taxablePaise)}</span><span>{fmtPaise(gstPaise)}</span></div>}
+              {cashPaise > 0 && <div className="r"><span className="k">Paid now (cash)</span><span>{fmtPaise(cashPaise)}</span></div>}
+              {bankPaise > 0 && <div className="r"><span className="k">Paid now (bank / UPI)</span><span>{fmtPaise(bankPaise)}</span></div>}
+              <div className="r big"><span className="k">Total</span><span>{fmtFineGrams(totals.gold)} g Au<br />+ {fmtPaise(cashOwed)} cash</span></div>
             </div>
             <label className="rz-check">
               <input type="checkbox" checked={includeMetal} disabled={metalLocked} onChange={(e) => setIncludeMetal(e.target.checked)} />

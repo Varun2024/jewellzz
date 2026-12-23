@@ -3,7 +3,7 @@
  * lots/pieces (right), stats strip along the foot. */
 
 import { useMemo, useState } from 'react';
-import { Plus, Tag, Check, UsersThree } from '@phosphor-icons/react';
+import { Plus, Tag, Check, UsersThree, Recycle, Warning } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation, errText } from '@/lib/useAsync';
 import { fmtGrams, fmtFineGrams } from '@/lib/format';
@@ -140,6 +140,8 @@ export function RegisterView({ onMode }: { onMode: (m: Exclude<StockMode, 'regis
             <button className="jz-btn ghost" onClick={() => onMode('tag')}><Tag /><small>Tag</small></button>
             <button className="jz-btn ghost" onClick={() => onMode('count')}><Check /><small>Count</small></button>
             <button className="jz-btn ghost" onClick={() => onMode('parties')}><UsersThree /><small>Parties</small></button>
+            <button className="jz-btn ghost" onClick={() => onMode('old')}><Recycle /><small>Old gold</small></button>
+            <button className="jz-btn ghost" onClick={() => onMode('damaged')}><Warning /><small>Damaged</small></button>
           </div>
         </div>
 
@@ -191,7 +193,7 @@ export function RegisterView({ onMode }: { onMode: (m: Exclude<StockMode, 'regis
                     </div>
                     {itemLots.map((l) => (
                       <div className="jz-piece" key={l.id}>
-                        <span>Lot #{l.id} · bought {fmtDate(l.purchaseDate)} · {ageDays(l.purchaseDate)}d · {fmtGrams(l.remainingWtUg)}</span>
+                        <span>Lot #{l.id} · from <b>{l.supplierName ?? 'opening stock'}</b>{l.billNo ? ` · bill ${l.billNo}` : ''} · bought {fmtDate(l.purchaseDate)} · {ageDays(l.purchaseDate)}d · {fmtGrams(l.remainingWtUg)}</span>
                         <span className="pc-right"><span className="pill in">bulk, ready to tag</span></span>
                       </div>
                     ))}
