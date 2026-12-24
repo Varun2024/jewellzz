@@ -76,11 +76,12 @@ Press **Enter** on the last line to add another line.
 - The item's own wastage and labour (set on the design) are filled in for you when you pick it.
 
 4. **Settlement** — fill in whatever applies; you can do both at once:
-   - **Metal given to the party** — metal you hand back now.
-   - **Cash paid** — and whether it was Cash or Bank / UPI.
-   - **Leave owing** is ticked while nothing is entered. It unticks itself as soon as you enter metal or cash. Tick it again to clear what you entered.
 
-   Paying cash never clears the metal. If you pay only the labour in cash, you still owe the metal.
+    - **Metal given to the party** — metal you hand back now.
+    - **Cash paid** — and whether it was Cash or Bank / UPI.
+    - **Leave owing** is ticked while nothing is entered. It unticks itself as soon as you enter metal or cash. Tick it again to clear what you entered.
+
+    Paying cash never clears the metal. If you pay only the labour in cash, you still owe the metal.
 
 5. Check **Balance after**, then **Post to stock + party ledger**.
 
@@ -90,8 +91,10 @@ Press **Enter** on the last line to add another line.
 2. Choose **single** or **pair**.
 3. For each piece enter the **metal weight**. Panni is already filled from Settings; change it if this packet is different.
 4. If the piece carries a stone, click **＋ stone** and enter:
-   - carats, rate ₹/ct (what you paid), sale rate ₹/ct
-   - for diamonds and precious stones: shape, colour, clarity
+
+    - carats, rate ₹/ct (what you paid), sale rate ₹/ct
+    - for diamonds and precious stones: shape, colour, clarity
+
 5. **＋ add piece** for more, then post. Print the labels when asked.
 
 The total you tag cannot be more than what is left in the lot.
@@ -148,10 +151,12 @@ Open **Sale** (F2).
 
 1. Type the **customer** name and press Enter to pick the first match.
 2. Add items, either way:
-   - **Scan tag** — scan the piece's tag. Weight, labour, wastage and any stone come in automatically.
-   - **Search item** — type the name or SKU, Enter to add, then fill the weight.
+
+    - **Scan tag** — scan the piece's tag. Weight, labour, wastage and any stone come in automatically.
+    - **Search item** — type the name or SKU, Enter to add, then fill the weight.
+
 3. Adjust the line if needed: quantity, weight, rate, labour, wastage.
-   If the piece has a stone, a **stone ₹** box appears under the item name. It is carats × sale rate, and you can change it. Stone value is taxed with the rest of the line.
+    If the piece has a stone, a **stone ₹** box appears under the item name. It is carats × sale rate, and you can change it. Stone value is taxed with the rest of the line.
 4. Press **Enter** inside a line to jump back to the item box for the next item.
 5. Enter payment: cash, bank, old gold. Anything unpaid stays on the customer's balance.
 6. **F9** posts the bill and prints it.
@@ -181,7 +186,5 @@ It needs your owner PIN and the shop name typed exactly. **There is no undo.** T
 | Boxes on a form are greyed out and will not take typing | Close and reopen the app. If it happens again, press **Ctrl + Shift + I**, open **Console**, and send a photo of any yellow line starting with `[jewelzz]` — it names what got stuck |
 | No rate filled in on a line | Set today's rate in Settings → Metal rates, or type the rate on the line |
 | "This party owes the shop" on payment or conversion | Those two only work on a balance the shop owes. Use **Record deposit** instead |
-| A wrong entry was posted | It cannot be edited. Post the opposite entry, or tell us and we will help correct it |
+| A wrong entry or bill was posted | Posted entries and bills cannot be edited in this version. Post the opposite entry, or tell us and we will help correct it |
 | Forgot the owner PIN | Another owner can change it in Settings → Users & PINs |
-
-Bills cannot be edited after posting in this version.
