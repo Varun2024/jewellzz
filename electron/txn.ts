@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { ugPerUnit, UG_PER_GRAM } from '../shared/weight';
 import type { SaleInput, PurchaseInput, SaleLineInput, PurchaseLineInput } from '../shared/ipc';
+import { oldGoldValuePaise } from '../shared/sale';
 
 // ponytail: money math kept as ints throughout. `Math.round` at each division; MVP doesn't hit BigInt-scale amounts.
 
@@ -12,6 +13,8 @@ type LineComp = {
   makingPaise: number;
   wastagePaise: number;
   stonePaise: number;
+  /** This line's share of a bill-level discount, already taken out of taxablePaise. */
+  discountPaise: number;
   taxablePaise: number;
   cgstPaise: number;
   sgstPaise: number;
@@ -19,7 +22,33 @@ type LineComp = {
   totalPaise: number;
 };
 
-export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: boolean): LineComp {
+/** Value of a line before any discount and before tax: metal + making + wastage + stone. */
+export function lineGross(l: SaleLineInput | PurchaseLineInput): number {
+  const c = computeLine(l, false);
+  return c.taxablePaise;
+}
+
+/**
+ * Split a bill-level discount across lines in proportion to their value. The last line with any
+ * value takes the remainder, so the shares always add up to the discount exactly.
+ */
+export function allocateDiscount(gross: number[], discountPaise: number): number[] {
+  const sum = gross.reduce((a, b) => a + b, 0);
+  if (discountPaise === 0) return gross.map(() => 0);
+  if (discountPaise > sum) throw new Error('the discount is more than the value of the bill');
+  const shares = gross.map((g) => Math.floor((discountPaise * g) / sum));
+  let left = discountPaise - shares.reduce((a, b) => a + b, 0);
+  // hand the leftover paise to the largest lines first; never push a share past its line's value
+  const order = gross.map((g, i) => [g, i] as const).sort((a, b) => b[0] - a[0]);
+  for (const [g, i] of order) {
+    if (left === 0) break;
+    const add = Math.min(left, g - shares[i]);
+    shares[i] += add; left -= add;
+  }
+  return shares;
+}
+
+export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: boolean, discountPaise = 0, gstInclusive = false): LineComp {
   let metal: number;
   if (l.unit === 'pcs') {
     metal = Math.round(l.qty * l.ratePaise);
@@ -32,8 +61,11 @@ export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: bo
 
   const stone = 'stonePaise' in l ? l.stonePaise ?? 0 : 0;
 
-  const taxable = metal + making + wastage + stone;
-  const gst = Math.round((taxable * l.gstBp) / GST_BP_DIV);
+  // GST is charged on the value after discount
+  const value = metal + making + wastage + stone - discountPaise;
+  // GST-inclusive pricing: the value already holds the tax, so the taxable part is worked back out
+  const taxable = gstInclusive ? Math.round((value * GST_BP_DIV) / (GST_BP_DIV + l.gstBp)) : value;
+  const gst = gstInclusive ? value - taxable : Math.round((taxable * l.gstBp) / GST_BP_DIV);
   const cgst = interstate ? 0 : Math.round(gst / 2);
   const sgst = interstate ? 0 : gst - cgst;
   const igst = interstate ? gst : 0;
@@ -44,6 +76,7 @@ export function computeLine(l: SaleLineInput | PurchaseLineInput, interstate: bo
     makingPaise: making,
     wastagePaise: wastage,
     stonePaise: stone,
+    discountPaise,
     taxablePaise: taxable,
     cgstPaise: cgst,
     sgstPaise: sgst,
@@ -60,30 +93,36 @@ export function applyCharge(mode: string, value: number, metalPaise: number, wei
 }
 
 // ─── SALE ───────────────────────────────────────────────────────────────
-export function postSale(db: Database.Database, sale: SaleInput): { id: number; billNo: string; totalPaise: number; balancePaise: number } {
+// Totals for a sale, computed without writing anything. Shared by postSale and the estimate slip
+// so a quote and the bill it becomes can never disagree.
+export function saleTotals(db: Database.Database, sale: SaleInput) {
+  const company = db.prepare('SELECT state_code FROM companies LIMIT 1').get() as { state_code: string } | undefined;
+  const party = db.prepare('SELECT state_code, name FROM parties WHERE id = ?').get(sale.partyId) as { state_code: string; name: string } | undefined;
+  if (!party) throw new Error(`party ${sale.partyId} not found`);
+  const interstate = !!(company && party.state_code && company.state_code !== party.state_code) ? 1 : 0;
+
+  // the bill discount comes off the taxable value, line by line, BEFORE tax
+  const shares = allocateDiscount(sale.lines.map(lineGross), sale.discountPaise);
+  const comps = sale.lines.map((l, i) => computeLine(l, !!interstate, shares[i], !!sale.gstInclusive));
+  const subtotal = comps.reduce((s, c) => s + c.taxablePaise, 0); // already net of discount
+  const cgst = comps.reduce((s, c) => s + c.cgstPaise, 0);
+  const sgst = comps.reduce((s, c) => s + c.sgstPaise, 0);
+  const igst = comps.reduce((s, c) => s + c.igstPaise, 0);
+  const total = subtotal + cgst + sgst + igst + sale.roundOffPaise;
+
+  let paidCash = 0, paidBank = 0, oldGoldValue = 0;
+  for (const p of sale.payments) {
+    if (p.kind === 'cash') paidCash += p.amountPaise;
+    else if (p.kind === 'bank') paidBank += p.amountPaise;
+    else if (p.kind === 'old_gold') oldGoldValue += oldGoldValuePaise(p.metalWeightUg, p.metalRatePaise, p.metalPurityBp);
+  }
+  const balance = total - paidCash - paidBank - oldGoldValue;
+  return { party, interstate, comps, subtotal, cgst, sgst, igst, total, paidCash, paidBank, oldGoldValue, balance };
+}
+
+export function postSale(db: Database.Database, sale: SaleInput): { id: number; billNo: string; totalPaise: number; balancePaise: number; paidCashPaise: number; paidBankPaise: number; oldGoldPaise: number } {
   return db.transaction(() => {
-    // resolve company state + party state to decide interstate
-    const company = db.prepare('SELECT state_code FROM companies LIMIT 1').get() as { state_code: string } | undefined;
-    const party = db.prepare('SELECT state_code, name FROM parties WHERE id = ?').get(sale.partyId) as { state_code: string; name: string } | undefined;
-    if (!party) throw new Error(`party ${sale.partyId} not found`);
-    const interstate = !!(company && party.state_code && company.state_code !== party.state_code) ? 1 : 0;
-
-    // compute line totals
-    const comps = sale.lines.map((l) => computeLine(l, !!interstate));
-    const subtotal = comps.reduce((s, c) => s + c.taxablePaise, 0);
-    const cgst = comps.reduce((s, c) => s + c.cgstPaise, 0);
-    const sgst = comps.reduce((s, c) => s + c.sgstPaise, 0);
-    const igst = comps.reduce((s, c) => s + c.igstPaise, 0);
-    const total = subtotal + cgst + sgst + igst - sale.discountPaise + sale.roundOffPaise;
-
-    // payments
-    let paidCash = 0, paidBank = 0, oldGoldValue = 0;
-    for (const p of sale.payments) {
-      if (p.kind === 'cash') paidCash += p.amountPaise;
-      else if (p.kind === 'bank') paidBank += p.amountPaise;
-      else if (p.kind === 'old_gold') oldGoldValue += Math.round((p.metalWeightUg * p.metalRatePaise) / UG_PER_GRAM);
-    }
-    const balance = total - paidCash - paidBank - oldGoldValue;
+    const { party, interstate, comps, subtotal, cgst, sgst, igst, total, paidCash, paidBank, oldGoldValue, balance } = saleTotals(db, sale);
 
     // bill number (monotonic from settings)
     const prefix = getSetting(db, 'bill_prefix', 'INV-');
@@ -93,19 +132,26 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
 
     const ts = sale.ts ?? Math.floor(Date.now() / 1000);
 
+    // a corrected bill may only replace one that was actually cancelled
+    if (sale.replacesSaleId !== undefined) {
+      const old = db.prepare('SELECT cancelled_at FROM sales WHERE id = ?').get(sale.replacesSaleId) as { cancelled_at: number | null } | undefined;
+      if (!old) throw new Error(`bill ${sale.replacesSaleId} not found`);
+      if (old.cancelled_at === null) throw new Error('the bill being corrected must be cancelled first');
+    }
+
     const saleRow = db.prepare(
       `INSERT INTO sales (bill_no, ts, party_id, party_state, interstate,
                           subtotal_paise, cgst_paise, sgst_paise, igst_paise,
                           discount_paise, round_off_paise, total_paise,
                           paid_cash_paise, paid_bank_paise, old_gold_value_paise,
-                          balance_paise, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          balance_paise, notes, replaces_sale_id, discount_pre_tax, gst_inclusive)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
        RETURNING id`,
     ).get(billNo, ts, sale.partyId, party.state_code, interstate,
           subtotal, cgst, sgst, igst,
           sale.discountPaise, sale.roundOffPaise, total,
           paidCash, paidBank, oldGoldValue,
-          balance, sale.notes) as { id: number };
+          balance, sale.notes, sale.replacesSaleId ?? null, sale.gstInclusive ? 1 : 0) as { id: number };
 
     // insert lines + update stock + write metal_ledger credits
     const insertLine = db.prepare(
@@ -113,8 +159,9 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
                                qty, weight_ug, rate_paise,
                                making_mode, making_value, making_paise,
                                wastage_mode, wastage_value, wastage_paise, stone_paise,
-                               taxable_paise, gst_bp, cgst_paise, sgst_paise, igst_paise, total_paise)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+                               taxable_paise, gst_bp, cgst_paise, sgst_paise, igst_paise, total_paise,
+                               piece_id, lot_id, discount_paise)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const decStock = db.prepare(
       `UPDATE items SET stock_qty = stock_qty - ?, stock_wt_ug = stock_wt_ug - ?, updated_at = unixepoch()
        WHERE id = ?`);
@@ -128,7 +175,8 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
         l.qty, l.weightUg, l.ratePaise,
         l.makingMode, l.makingValue, c.makingPaise,
         l.wastageMode, l.wastageValue, c.wastagePaise, c.stonePaise,
-        c.taxablePaise, l.gstBp, c.cgstPaise, c.sgstPaise, c.igstPaise, c.totalPaise);
+        c.taxablePaise, l.gstBp, c.cgstPaise, c.sgstPaise, c.igstPaise, c.totalPaise,
+        l.pieceId ?? null, l.lotId ?? null, c.discountPaise);
       decStock.run(l.qty, l.weightUg, l.itemId);
       releaseSoldStock(db, l, saleRow.id, billNo);
       if (l.weightUg > 0 && (l.category === 'gold' || l.category === 'silver' || l.category === 'stone')) {
@@ -154,10 +202,20 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
         if (p.amountPaise > 0) insertCash.run(ts, saleRow.id, sale.partyId, p.amountPaise, `cash for ${billNo}`);
       } else if (p.kind === 'bank') {
         insertPay.run(saleRow.id, 'bank', p.amountPaise, null, null, null, null, p.note ?? '');
+        if (p.amountPaise > 0) {
+          db.prepare(`INSERT INTO bank_ledger (ts, ref_type, ref_id, party_id, debit_paise, note) VALUES (?, 'sale', ?, ?, ?, ?)`)
+            .run(ts, saleRow.id, sale.partyId, p.amountPaise, `bank for ${billNo}`);
+        }
       } else {
-        const v = Math.round((p.metalWeightUg * p.metalRatePaise) / UG_PER_GRAM);
-        insertPay.run(saleRow.id, 'old_gold', v, p.metalCategory, p.metalStamp, p.metalWeightUg, p.metalRatePaise, '');
+        const v = oldGoldValuePaise(p.metalWeightUg, p.metalRatePaise, p.metalPurityBp);
+        const payId = insertPay.run(saleRow.id, 'old_gold', v, p.metalCategory, p.metalStamp, p.metalWeightUg, p.metalRatePaise, '').lastInsertRowid;
+        if (p.metalPurityBp !== undefined) db.prepare('UPDATE sale_payments SET metal_purity_bp = ? WHERE id = ?').run(p.metalPurityBp, payId);
         insertOldMetal.run(ts, saleRow.id, sale.partyId, p.metalCategory, p.metalStamp, p.metalWeightUg, `old-gold for ${billNo}`);
+        // each piece taken in is its own entry in old-metal stock
+        if (p.metalWeightUg > 0) {
+          db.prepare(`INSERT INTO old_metal (ts, sale_id, party_id, category, stamp, purity_bp, gross_ug, rate_paise, value_paise) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(ts, saleRow.id, sale.partyId, p.metalCategory, p.metalStamp, p.metalPurityBp ?? null, p.metalWeightUg, p.metalRatePaise, v);
+        }
       }
     }
 
@@ -174,7 +232,7 @@ export function postSale(db: Database.Database, sale: SaleInput): { id: number; 
       );
     }
 
-    return { id: saleRow.id, billNo, totalPaise: total, balancePaise: balance };
+    return { id: saleRow.id, billNo, totalPaise: total, balancePaise: balance, paidCashPaise: paidCash, paidBankPaise: paidBank, oldGoldPaise: oldGoldValue };
   })();
 }
 
@@ -273,6 +331,10 @@ export function postPurchase(db: Database.Database, p: PurchaseInput): { id: num
         `INSERT INTO cash_ledger (ts, ref_type, ref_id, party_id, debit_paise, credit_paise, note)
          VALUES (?, 'purchase', ?, ?, 0, ?, ?)`,
       ).run(ts, row.id, p.partyId, p.paidCashPaise, `cash to supplier`);
+    }
+    if (p.paidBankPaise > 0) {
+      db.prepare(`INSERT INTO bank_ledger (ts, ref_type, ref_id, party_id, credit_paise, note) VALUES (?, 'purchase', ?, ?, ?, 'bank to supplier')`)
+        .run(ts, row.id, p.partyId, p.paidBankPaise);
     }
 
     if (balance !== 0) {

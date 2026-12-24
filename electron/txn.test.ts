@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeLine, applyCharge } from './txn';
+import { computeLine, applyCharge, allocateDiscount, lineGross } from './txn';
 import type { SaleLineInput } from '../shared/sale';
 
 function line(over: Partial<SaleLineInput>): SaleLineInput {
@@ -106,4 +106,42 @@ test('invariant: CGST+SGST == IGST == full GST, and total reconciles, across man
     assert.equal(inter.totalPaise, inter.taxablePaise + inter.igstPaise, `inter total reconciles at ${g}g`);
     assert.ok(Number.isInteger(intra.totalPaise), `total stays integer paise at ${g}g`);
   }
+});
+
+// ── bill discount comes off before tax ──
+test('allocateDiscount shares a discount in proportion and never loses a paisa', () => {
+  assert.deepEqual(allocateDiscount([1_200_000, 1_200_000], 72_000), [36_000, 36_000]);
+  const odd = allocateDiscount([100, 100, 100], 100);
+  assert.equal(odd.reduce((a, b) => a + b, 0), 100);
+  assert.deepEqual(allocateDiscount([500, 0, 1500], 0), [0, 0, 0]);
+  // a zero-value line never takes a share
+  assert.equal(allocateDiscount([1000, 0], 999)[1], 0);
+});
+
+test('allocateDiscount refuses a discount larger than the bill', () => {
+  assert.throws(() => allocateDiscount([1000, 500], 1501), /more than the value/);
+});
+
+test('computeLine charges GST on the value after discount', () => {
+  // 2 g @ ₹6,000 = ₹12,000; ₹360 off → ₹11,640 taxable; 3% = ₹349.20
+  const l = line({ weightUg: 2_000_000, ratePaise: 600_000 });
+  assert.equal(lineGross(l), 1_200_000);
+  const c = computeLine(l, false, 36_000);
+  assert.equal(c.taxablePaise, 1_164_000);
+  assert.equal(c.cgstPaise + c.sgstPaise, 34_920);
+  assert.equal(c.totalPaise, 1_198_920);
+  assert.equal(c.discountPaise, 36_000);
+});
+
+test('GST-inclusive rate: the tax is worked back out and the total is what was charged', () => {
+  // 10 g at ₹6,180/g inclusive = ₹61,800 charged → ₹60,000 taxable + ₹1,800 GST
+  const c = computeLine(line({ weightUg: 10_000_000, ratePaise: 618_000 }), false, 0, true);
+  assert.equal(c.taxablePaise, 6_000_000);
+  assert.equal(c.cgstPaise + c.sgstPaise, 180_000);
+  assert.equal(c.totalPaise, 6_180_000);
+});
+
+test('GST-inclusive rate never loses a paisa to rounding', () => {
+  const c = computeLine(line({ weightUg: 3_337_000, ratePaise: 712_345 }), false, 123, true);
+  assert.equal(c.taxablePaise + c.cgstPaise + c.sgstPaise, lineGross(line({ weightUg: 3_337_000, ratePaise: 712_345 })) - 123);
 });
