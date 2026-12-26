@@ -8,12 +8,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   HomeIcon,
-  SaleIcon, StockIcon,
+  SaleIcon, StockIcon, CatalogIcon, LedgersIcon, PartiesIcon, ReportsIcon,
   SettingsIcon, BackupIcon, DevIcon,
 } from '@/components/icons/nav';
 import { CH, invoke } from '@/lib/ipc';
 import type { MetalRate } from '@shared/ipc';
-import { PartiesScreen } from '@/features/parties/PartiesScreen';
+import { PartiesLedger } from '@/features/stock/PartiesLedger';
+import '@/features/stock/stock.css';
 import { ItemsScreen } from '@/features/items/ItemsScreen';
 import { StockWorkspace } from '@/features/stock/StockWorkspace';
 import { SaleScreen } from '@/features/sale/SaleScreen';
@@ -29,11 +30,14 @@ import { JobsScreen } from '@/features/jobs/JobsScreen';
 import { RefiningScreen } from '@/features/refining/RefiningScreen';
 import { CatalogScreen } from '@/features/catalog/CatalogScreen';
 import { HomeScreen } from '@/features/home/HomeScreen';
+import { AuditScreen } from '@/features/audit/AuditScreen';
+import { InvoiceDesigner } from '@/features/invoice/InvoiceDesigner';
 import { Bell } from '@/features/bell/Bell';
 import { ShortcutSheet } from '@/features/shortcuts/ShortcutSheet';
 import { LogoMark } from '@/components/Logo';
 import { Kbd, Rupee } from '@/components/ui';
 import { nav as playNav } from '@/lib/sound';
+import { setPurityTable } from '@shared/purity';
 
 type NavEntry = {
   key: string;
@@ -41,15 +45,22 @@ type NavEntry = {
   shortcut: string;
   icon: (typeof HomeIcon);
   ownerOnly?: boolean;
+  /** 'foot' entries (settings and upkeep) sit pinned at the bottom of the sidebar. */
+  foot?: boolean;
 };
 
 const NAV = [
-  { key: 'home',     label: 'Today',    shortcut: '',    icon: HomeIcon, ownerOnly: true },
-  { key: 'sale',     label: 'Sale',     shortcut: 'F2',  icon: SaleIcon },
-  { key: 'stock',    label: 'Stock',    shortcut: 'F4',  icon: StockIcon },
-  { key: 'settings', label: 'Settings', shortcut: '',    icon: SettingsIcon, ownerOnly: true },
-  { key: 'backup',   label: 'Backup',   shortcut: 'F10', icon: BackupIcon, ownerOnly: true },
-  { key: 'dev',      label: 'Dev',      shortcut: 'F11', icon: DevIcon, ownerOnly: true },
+  { key: 'home',     label: 'Today',       shortcut: '',    icon: HomeIcon, ownerOnly: true },
+  { key: 'sale',     label: 'Sale',        shortcut: 'F2',  icon: SaleIcon },
+  { key: 'stock',    label: 'Stock',       shortcut: 'F4',  icon: StockIcon },
+  { key: 'catalog',  label: 'Catalogue',   shortcut: '',    icon: CatalogIcon },
+  { key: 'parties',  label: 'Parties',     shortcut: '',    icon: PartiesIcon },
+  { key: 'ledgers',  label: 'Ledgers',     shortcut: 'F5',  icon: LedgersIcon, ownerOnly: true },
+  { key: 'audit',    label: 'Audit trail', shortcut: '',    icon: LedgersIcon, ownerOnly: true },
+  { key: 'invoice',  label: 'Invoice design', shortcut: '', icon: ReportsIcon, ownerOnly: true, foot: true },
+  { key: 'settings', label: 'Settings',    shortcut: '',    icon: SettingsIcon, ownerOnly: true, foot: true },
+  { key: 'backup',   label: 'Backup',      shortcut: 'F10', icon: BackupIcon, ownerOnly: true, foot: true },
+  { key: 'dev',      label: 'Dev',         shortcut: 'F11', icon: DevIcon, ownerOnly: true, foot: true },
 ] satisfies readonly NavEntry[];
 
 type NavKey = (typeof NAV)[number]['key'];
@@ -65,6 +76,19 @@ export function Shell({
   initialActive?: NavKey;
 }) {
   const [active, setActive] = useState<NavKey>(initialActive);
+  const [purityReady, setPurityReady] = useState(false);
+  // sidebar folds down to icons to give the screen more room; remembered between sessions
+  const [navCollapsed, setNavCollapsed] = useState(() => localStorage.getItem('jewelzz.nav.collapsed') === '1');
+  function toggleNav() {
+    setNavCollapsed((c) => {
+      try { localStorage.setItem('jewelzz.nav.collapsed', c ? '0' : '1'); } catch { /* ignore */ }
+      return !c;
+    });
+  }
+  useEffect(() => {
+    // a failed load keeps the built-in table rather than blocking the app
+    invoke(CH.purityGet).then(setPurityTable).catch(() => undefined).finally(() => setPurityReady(true));
+  }, []);
   // Nav changes play a faint click (the same feedback layer as the login
   // keypad). A ref keeps `go` correct inside long-lived listeners without a
   // stale closure, and silences the cue when the target is already active.
@@ -170,37 +194,44 @@ export function Shell({
       <ShortcutSheet />
 
       {/* ---------- sidebar ---------- */}
-      <aside className="app-side">
-        <div className="app-brand">
+      {/* a click on the logo, or on any empty part of the sidebar, folds it to icons and back */}
+      <aside className={`app-side${navCollapsed ? ' is-collapsed' : ''}`}
+        onClick={(e) => { if (!(e.target as Element).closest('.app-nav-item')) toggleNav(); }}>
+        <button className="app-brand" aria-expanded={!navCollapsed}
+          aria-label={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
           <div className="app-brand__crest"><LogoMark size={26} idle={idle} boot /></div>
           <div style={{ minWidth: 0 }}>
             <div className="wm">jewelzz</div>
             <div className="sub">Demo Jewellers</div>
           </div>
-        </div>
+        </button>
 
-        <nav className="app-nav">
-          {visibleNav.map((n) => {
-            const Icon = n.icon;
-            const isActive = active === n.key;
-            return (
-              <button
-                key={n.key}
-                className={`app-nav-item${isActive ? ' on' : ''}`}
-                onClick={() => go(n.key)}
-                aria-current={isActive ? 'page' : undefined}
-              >
-                <span className="ic"><Icon size={17} active={isActive} /></span>
-                <span className="lbl">{n.label}</span>
-                {n.shortcut && <span className="kb">{n.shortcut}</span>}
-              </button>
-            );
-          })}
-        </nav>
+        {[false, true].map((foot) => (
+          <nav key={String(foot)} className={`app-nav${foot ? ' app-nav--foot' : ''}`} aria-label={foot ? 'Settings and upkeep' : 'Main'}>
+            {visibleNav.filter((n) => !!(n as NavEntry).foot === foot).map((n) => {
+              const Icon = n.icon;
+              const isActive = active === n.key;
+              return (
+                <button
+                  key={n.key}
+                  className={`app-nav-item${isActive ? ' on' : ''}`}
+                  onClick={() => go(n.key)}
+                  aria-current={isActive ? 'page' : undefined}
+                  title={navCollapsed ? `${n.label}${n.shortcut ? ` (${n.shortcut})` : ''}` : undefined}
+                  aria-label={n.label}
+                >
+                  <span className="ic"><Icon size={17} active={isActive} /></span>
+                  <span className="lbl">{n.label}</span>
+                  {n.shortcut && <span className="kb">{n.shortcut}</span>}
+                </button>
+              );
+            })}
+          </nav>
+        ))}
 
         <div className="app-side-foot">
           <div className="estd">Est. 2026</div>
-          <div className="ver">v0.1.1 · offline</div>
+          <div className="ver">v0.1.2 · offline</div>
         </div>
       </aside>
 
@@ -258,7 +289,8 @@ export function Shell({
         {/* Screen area — keyed wrapper triggers the screen-enter animation on every nav change */}
         <main style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
           <div key={active} className="ds-v2 screen-enter" style={{ height: '100%' }}>
-            <Screen area={active} me={me} onOpenCounter={() => go('sale')} />
+            {/* screens wait for the shop's stamp/purity table, so no dropdown or fine weight is built on defaults */}
+            {purityReady && <Screen area={active} me={me} onOpenCounter={() => go('sale')} />}
           </div>
         </main>
 
@@ -303,7 +335,7 @@ function RateCell({ label, value, delta }: {
       {value ? (
         <span className="v">
           {arrow && <span className="arrow" style={{ color: arrowColor }}>{arrow} </span>}
-          <Rupee paise={value} />/g
+          <Rupee exact paise={value} />/g
         </span>
       ) : <span className="v" style={{ color: 'var(--text-faint)' }}>—</span>}
     </span>
@@ -333,9 +365,11 @@ function Screen({ area, me, onOpenCounter }: {
     case 'purchase': return <PurchaseScreen />;
     case 'stock':    return <StockWorkspace />;
     case 'ledgers':  return <LedgersScreen />;
-    case 'parties':  return <PartiesScreen />;
+    case 'parties':  return <div className="jz" style={{ padding: 'var(--container-pad)' }}><PartiesLedger /></div>;
     case 'items':    return <ItemsScreen />;
     case 'catalog':  return <CatalogScreen />;
+    case 'audit':    return <AuditScreen />;
+    case 'invoice':  return <InvoiceDesigner />;
     case 'karigar':  return <KarigarScreen />;
     case 'refining': return <RefiningScreen />;
     case 'jobs':     return <JobsScreen />;

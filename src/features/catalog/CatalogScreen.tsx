@@ -1,10 +1,11 @@
 /* Catalog — photo grid, collections, labels. Ported to v2 primitives. */
 
 import { useEffect, useState } from 'react';
-import { Plus, Printer, X, ImageSquare } from '@phosphor-icons/react';
+import { Plus, Printer, X } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { CategoryBadge } from '@/components/CategoryBadge';
+import { DesignThumb } from '@/components/DesignThumb';
 import {
   Button, Field, Weight, Num, Progress, Empty,
 } from '@/components/ui';
@@ -146,6 +147,7 @@ export function CatalogScreen() {
           <ItemDetailModal
             itemId={detailId}
             onClose={() => { setDetailId(null); grid.reload(); }}
+            onDeleted={(id) => { setSelected((sel) => { const n = new Set(sel); n.delete(id); return n; }); setDetailId(null); grid.reload(); collections.reload(); }}
             collections={collections.data ?? []}
           />
         )}
@@ -177,15 +179,7 @@ function CatalogCard({ row, selected, onToggle, onOpen }: {
         background: 'var(--surface-hi)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        {row.primaryPhoto ? (
-          <img
-            src={`photo://${row.primaryPhoto}`}
-            alt={row.name}
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          />
-        ) : (
-          <ImageSquare size={40} weight="thin" color="var(--border-strong)" />
-        )}
+        <DesignThumb photo={row.primaryPhoto} category={row.category} size="100%" alt={row.name} />
         <button
           onClick={(e) => { e.stopPropagation(); onToggle(); }}
           aria-label="select for label print"
@@ -300,8 +294,8 @@ function CollectionsButton({ onSaved }: { onSaved: () => void }) {
 
 /* ---------------------- Item detail modal --------------------- */
 
-function ItemDetailModal({ itemId, onClose, collections }: {
-  itemId: number; onClose: () => void; collections: Collection[];
+function ItemDetailModal({ itemId, onClose, onDeleted, collections }: {
+  itemId: number; onClose: () => void; onDeleted: (id: number) => void; collections: Collection[];
 }) {
   const photos = useAsync<any[]>(() => invoke(CH.photosList, { itemId }), [itemId]);
   const itemCols = useAsync<{ id: number; name: string }[]>(() => invoke(CH.itemCollectionsGet, { itemId }), [itemId]);
@@ -326,6 +320,13 @@ function ItemDetailModal({ itemId, onClose, collections }: {
     try { await delPhoto.run(id); await photos.reload(); } catch { /* surfaced */ }
   }
   async function onSetPrim(id: number) { try { await setPrim.run(id); await photos.reload(); } catch { /* surfaced */ } }
+  const delItem = useMutation<number, { ok: boolean }>((id) => invoke(CH.itemsDelete, { id }));
+  async function onDeleteDesign() {
+    if (!item) return;
+    if (!confirm(`Delete the design "${item.name}" (${item.sku})?\n\nIts photos, tags and collection links are removed with it. This cannot be undone.`)) return;
+    try { await delItem.run(itemId); onDeleted(itemId); } catch { /* surfaced via delItem.error */ }
+  }
+
   async function saveMeta() {
     try {
       await setTags.run({ itemId, tags });
@@ -452,6 +453,7 @@ function ItemDetailModal({ itemId, onClose, collections }: {
             </div>
           </div>
 
+          {delItem.error && <InlineAlert message={delItem.error} onDismiss={delItem.clearError} />}
           {setTags.error && <InlineAlert message={setTags.error} onDismiss={setTags.clearError} />}
           {setCols.error && <InlineAlert message={setCols.error} onDismiss={setCols.clearError} />}
 
@@ -460,6 +462,9 @@ function ItemDetailModal({ itemId, onClose, collections }: {
               {setTags.loading || setCols.loading ? 'Saving…' : 'Save & close'}
             </Button>
             <Button onClick={onClose}>Close without saving</Button>
+            <Button variant="link" style={{ marginLeft: 'auto', color: 'var(--neg)' }} disabled={delItem.loading} onClick={() => void onDeleteDesign()}>
+              {delItem.loading ? 'Deleting…' : 'Delete design…'}
+            </Button>
           </div>
         </div>
       )}

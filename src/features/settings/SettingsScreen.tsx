@@ -5,10 +5,11 @@ import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
 import { rupeesToPaise } from '@/lib/format';
 import { CategoryBadge } from '@/components/CategoryBadge';
-import { Buildings, Coins, Plus, Trash, Users, SpeakerHigh, Key, Prohibit, Tag } from '@phosphor-icons/react';
+import { Buildings, Coins, Plus, Trash, Users, SpeakerHigh, Key, Prohibit, Stamp, Printer } from '@phosphor-icons/react';
 import type { MetalRate } from '@shared/ipc';
+import { getPurityTable, setPurityTable, stampsFor, type PurityTable } from '@shared/purity';
 import {
-  Sheet, Button, Field, Rupee, Pill, Progress, Empty, toast,
+  Sheet, Button, Field, Pill, Progress, Empty, toast,
 } from '@/components/ui';
 import { isSoundEnabled, setSoundEnabled, bell as previewBell } from '@/lib/sound';
 
@@ -27,7 +28,7 @@ export function SettingsScreen() {
           </div>
           <a href="#set-company" className="set-nav">Company</a>
           <a href="#set-rates" className="set-nav">Metal rates</a>
-          <a href="#set-tagging" className="set-nav">Tagging</a>
+          <a href="#set-stamps" className="set-nav">Stamps &amp; purity</a>
           <a href="#set-sound" className="set-nav">Sound</a>
           <a href="#set-users" className="set-nav">Users &amp; PINs</a>
           <a href="#set-danger" className="set-nav">Danger zone</a>
@@ -40,7 +41,8 @@ export function SettingsScreen() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s5)' }}>
           <div id="set-company"><CompanyCard /></div>
           <div id="set-rates"><RatesCard /></div>
-          <div id="set-tagging"><TaggingCard /></div>
+          <div id="set-stamps"><StampsCard /></div>
+          <div id="set-print"><PrintCard /></div>
           <div id="set-sound"><SoundCard /></div>
           <div id="set-users"><UsersCard /></div>
           <div id="set-danger"><DangerCard /></div>
@@ -119,25 +121,28 @@ function CompanyCard() {
 
 /* ------------------------- Metal rates --------------------------- */
 
-type RateForm = { category: 'gold' | 'silver'; stamp: string; ratePerG: number };
-const EMPTY_RATE: RateForm = { category: 'gold', stamp: '', ratePerG: 0 };
+type RateForm = { category: 'gold' | 'silver'; stamp: string; ratePerG: string };
+const EMPTY_RATE: RateForm = { category: 'gold', stamp: '', ratePerG: '' };
+/** Rupees as typed → a positive number, or 0 when it is not one. */
+const rupeeNum = (s: string): number => { const n = Number(s.trim()); return s.trim() !== '' && Number.isFinite(n) && n > 0 ? n : 0; };
 
 function RatesCard() {
   const list = useAsync<MetalRate[]>(() => invoke(CH.ratesList));
   const [form, setForm] = useState<RateForm>(EMPTY_RATE);
   const [showAdd, setShowAdd] = useState(false);
-  const [editing, setEditing] = useState<Record<number, number>>({});
+  // rate text being typed per row; a row absent from the map shows its saved rate
+  const [editing, setEditing] = useState<Record<number, string>>({});
   const upsert = useMutation<any, MetalRate>((p) => invoke(CH.ratesUpsert, p));
   const del = useMutation<number, { ok: boolean }>((id) => invoke(CH.ratesDelete, { id }));
 
   async function addNew(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.stamp || form.ratePerG <= 0) return;
+    if (!form.stamp || rupeeNum(form.ratePerG) <= 0) return;
     try {
       await upsert.run({
         category: form.category,
         stamp: form.stamp.trim(),
-        ratePaisePerG: rupeesToPaise(form.ratePerG),
+        ratePaisePerG: rupeesToPaise(rupeeNum(form.ratePerG)),
       });
       toast.success(`Rate added · ${form.category} ${form.stamp}`);
       setForm(EMPTY_RATE);
@@ -147,8 +152,10 @@ function RatesCard() {
   }
 
   async function saveEdit(r: MetalRate) {
-    const val = editing[r.id];
-    if (val === undefined || val <= 0) return;
+    if (editing[r.id] === undefined) return;
+    const val = rupeeNum(editing[r.id]);
+    if (val <= 0) { toast.error('Enter a rate above zero'); return; }
+    if (rupeesToPaise(val) === r.ratePaisePerG) { const n = { ...editing }; delete n[r.id]; setEditing(n); return; }
     try {
       await upsert.run({ category: r.category, stamp: r.stamp, ratePaisePerG: rupeesToPaise(val) });
       toast.success(`Rate updated · ${r.category} ${r.stamp}`);
@@ -189,7 +196,7 @@ function RatesCard() {
               <select
                 className="input"
                 value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value as 'gold' | 'silver' })}
+                onChange={(e) => setForm({ ...form, category: e.target.value as 'gold' | 'silver', stamp: '' })}
               >
                 <option value="gold">gold</option>
                 <option value="silver">silver</option>
@@ -197,17 +204,18 @@ function RatesCard() {
             </div>
           </div>
           <div style={{ gridColumn: 'span 2' }}>
-            <Field label="Stamp" placeholder="22k / 925" value={form.stamp}
-                   onChange={(e) => setForm({ ...form, stamp: e.target.value })} />
+            <div className="field">
+              <label className="field__label" htmlFor="rate-stamp">Stamp</label>
+              <select id="rate-stamp" className="input" value={form.stamp} onChange={(e) => setForm({ ...form, stamp: e.target.value })}>
+                <option value="">pick…</option>
+                {stampsFor(form.category).map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <div className="field__hint">add more under Stamps &amp; purity</div>
+            </div>
           </div>
           <div style={{ gridColumn: 'span 2' }}>
-            <Field
-              label="Rate (₹ / g)"
-              numeric
-              type="number" step="0.01"
-              value={form.ratePerG}
-              onChange={(e) => setForm({ ...form, ratePerG: Number(e.target.value) || 0 })}
-            />
+            <Field label="Rate (₹ / g)" numeric inputMode="decimal" placeholder="0"
+              value={form.ratePerG} onChange={(e) => setForm({ ...form, ratePerG: e.target.value })} />
           </div>
           <div style={{ gridColumn: 'span 6', display: 'flex', gap: 'var(--s2)' }}>
             <Button variant="primary" type="submit" disabled={upsert.loading}>
@@ -241,40 +249,19 @@ function RatesCard() {
                   <tr key={r.id}>
                     <td><CategoryBadge category={r.category} stamp={r.stamp} size="md" /></td>
                     <td className="num">
-                      {isEditing ? (
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
-                          <input
-                            autoFocus
-                            className="input input--num"
-                            style={{ width: 110, height: 24 }}
-                            type="number" step="0.01"
-                            value={editing[r.id]}
-                            onChange={(e) => setEditing({ ...editing, [r.id]: Number(e.target.value) || 0 })}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter')  { e.preventDefault(); saveEdit(r); }
-                              if (e.key === 'Escape') { const n = { ...editing }; delete n[r.id]; setEditing(n); }
-                            }}
-                          />
-                          <button
-                            className="btn btn--primary"
-                            style={{ height: 24, padding: '0 8px' }}
-                            onClick={() => saveEdit(r)}
-                          >save</button>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => setEditing({ ...editing, [r.id]: r.ratePaisePerG / 100 })}
-                          title="click to edit"
-                          style={{
-                            background: 'none', border: 'none', cursor: 'pointer',
-                            fontFamily: 'var(--font-mono)',
-                            fontVariantNumeric: 'tabular-nums',
-                            fontSize: 'var(--t-md)', color: 'var(--text)',
-                          }}
-                        >
-                          <Rupee paise={r.ratePaisePerG} />
-                        </button>
-                      )}
+                      {/* a plain text box, always there: type the rate, Enter or Tab away to save */}
+                      <input
+                        className="input input--num"
+                        style={{ width: 130, borderColor: isEditing ? 'var(--accent)' : undefined }}
+                        inputMode="decimal" aria-label={`Rate for ${r.category} ${r.stamp}, rupees per gram`}
+                        value={editing[r.id] ?? String(r.ratePaisePerG / 100)}
+                        onChange={(e) => setEditing({ ...editing, [r.id]: e.target.value })}
+                        onBlur={() => void saveEdit(r)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter')  { e.preventDefault(); void saveEdit(r); }
+                          if (e.key === 'Escape') { const n = { ...editing }; delete n[r.id]; setEditing(n); }
+                        }}
+                      />
                     </td>
                     <td className="num" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>
                       {formatWhen(r.updatedAt)}
@@ -303,7 +290,7 @@ function RatesCard() {
       )}
 
       <div style={{ marginTop: 'var(--s2)', fontSize: 'var(--t-xs)', color: 'var(--text-faint)' }}>
-        Click any rate to edit inline · Enter saves · Esc cancels · rates auto-fill every sale + purchase line when the item's (category, stamp) matches.
+        Type straight into a rate · Enter or Tab saves · Esc undoes · rates auto-fill every sale + purchase line when the item's (category, stamp) matches.
       </div>
     </Sheet>
   );
@@ -538,46 +525,144 @@ function UsersCard() {
 
 /* ----------------------------- bits ----------------------------- */
 
-/* ---------------------------- Tagging ---------------------------- */
+/* ----------------------- Stamps & purity ------------------------- */
 
-function TaggingCard() {
-  const d = useAsync<{ goldUg: number; silverUg: number }>(() => invoke(CH.panniDefaultsGet));
-  const [form, setForm] = useState<{ gold: string; silver: string } | null>(null);
-  const save = useMutation<{ goldUg: number; silverUg: number }, { ok: boolean }>((p) => invoke(CH.panniDefaultsSet, p));
+type StampRow = { key: number; stamp: string; pct: string };
+type Metal = 'gold' | 'silver';
+const toRows = (side: Record<string, number>, from: number): StampRow[] =>
+  Object.entries(side).map(([stamp, bp], i) => ({ key: from + i, stamp, pct: String(bp / 100) }));
 
-  if (form === null && d.data) {
-    const g = (ug: number) => (ug > 0 ? String(ug / 1_000_000) : '');
-    setForm({ gold: g(d.data.goldUg), silver: g(d.data.silverUg) });
+interface PrintPrefs { direct: boolean; printer: string }
+
+/** Direct printing: bills go straight to a printer instead of opening as a PDF. */
+function PrintCard() {
+  const prefs = useAsync<PrintPrefs>(() => invoke(CH.printPrefsGet), []);
+  const printers = useAsync<string[]>(() => invoke(CH.printersList), []);
+  const save = useMutation<PrintPrefs, PrintPrefs>((p) => invoke(CH.printPrefsSet, p));
+  const test = useMutation<PrintPrefs, { printed?: string; printError?: string }>((p) => invoke(CH.printTest, p));
+  const [edit, setEdit] = useState<PrintPrefs | null>(null);
+  const cur = edit ?? prefs.data ?? { direct: false, printer: '' };
+  // a saved printer that is no longer installed still shows, so it is not silently swapped
+  const names = [...new Set([...(printers.data ?? []), ...(cur.printer ? [cur.printer] : [])])];
+
+  async function change(p: PrintPrefs) {
+    setEdit(p);
+    try { await save.run(p); toast.success(p.direct ? 'Bills now print directly' : 'Bills open as a PDF'); } catch { /* surfaced via save.error */ }
   }
-  const toUg = (s: string) => (s.trim() === '' ? 0 : Math.round(Number(s) * 1_000_000));
-  const ok = (s: string) => s.trim() === '' || (Number.isFinite(Number(s)) && Number(s) >= 0);
-  const valid = !!form && ok(form.gold) && ok(form.silver);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!form || !valid) return;
+  async function runTest() {
     try {
-      await save.run({ goldUg: toUg(form.gold), silverUg: toUg(form.silver) });
-      toast.success('Panni defaults saved');
-    } catch (err) {
-      toast.error('Could not save panni defaults', { body: err instanceof Error ? err.message : undefined });
-    }
+      const r = await test.run(cur);
+      if (r.printError) toast.error(`The printer did not take it: ${r.printError}`); else toast.success(`Test bill sent to ${r.printed}`);
+    } catch { /* surfaced via test.error */ }
   }
 
   return (
-    <Sheet title={<HeaderLabel icon={<Tag size={18} color="var(--accent-press)" />} title="Tagging" hint="panni weight filled in on every tag" />}>
-      {d.error && <div style={{ color: 'var(--neg)', fontSize: 'var(--t-xs)' }}>{d.error}</div>}
-      {form && (
-        <form onSubmit={submit} style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <Field label="Gold panni (g)" numeric type="number" step="0.001" min="0" placeholder="0"
-            value={form.gold} onChange={(e) => setForm({ ...form, gold: e.target.value })} />
-          <Field label="Silver panni (g)" numeric type="number" step="0.001" min="0" placeholder="0"
-            value={form.silver} onChange={(e) => setForm({ ...form, silver: e.target.value })} />
-          <Button variant="primary" type="submit" disabled={!valid || save.loading}>{save.loading ? 'Saving…' : 'Save'}</Button>
-        </form>
-      )}
-      <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', marginTop: 'var(--s2)' }}>
-        The packet weight pre-filled for each piece on the Tag screen. It can still be changed per piece.
+    <Sheet title={<HeaderLabel icon={<Printer size={18} color="var(--accent-press)" />} title="Printing" hint="send bills straight to the printer, without the preview window" />}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+        {[prefs.error, printers.error, save.error, test.error].filter(Boolean).map((m) => <InlineAlert key={m} message={m!} />)}
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <input type="checkbox" checked={cur.direct} disabled={save.loading} onChange={(e) => void change({ ...cur, direct: e.target.checked })} />
+          Print bills and estimates directly
+        </label>
+        <div style={{ display: 'flex', gap: 'var(--s3)', alignItems: 'end', flexWrap: 'wrap' }}>
+          <div className="field" style={{ minWidth: 320 }}>
+            <label className="field__label" htmlFor="print-printer">Printer</label>
+            <select id="print-printer" className="input" value={cur.printer} disabled={save.loading} onChange={(e) => void change({ ...cur, printer: e.target.value })}>
+              <option value="">Windows default printer</option>
+              {names.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </div>
+          <Button onClick={() => void runTest()} disabled={test.loading}>{test.loading ? 'Printing…' : 'Print a test bill'}</Button>
+        </div>
+        <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>
+          When this is off, a bill opens as a PDF as before. If the printer refuses a bill, the PDF opens instead so it can still be printed by hand.
+          Tag labels are not affected.
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+function StampsCard() {
+  const [rows, setRows] = useState<Record<Metal, StampRow[]>>(() => {
+    const t = getPurityTable();
+    return { gold: toRows(t.gold, 1), silver: toRows(t.silver, 1000) };
+  });
+  const [seq, setSeq] = useState(5000);
+  const save = useMutation<PurityTable, PurityTable>((p) => invoke(CH.puritySet, p));
+
+  const pctOk = (s: string) => { const n = Number(s); return s.trim() !== '' && Number.isFinite(n) && n > 0 && n <= 100; };
+  function problem(): string | null {
+    for (const m of ['gold', 'silver'] as const) {
+      if (rows[m].length === 0) return `Keep at least one ${m} stamp.`;
+      const seen = new Set<string>();
+      for (const r of rows[m]) {
+        const k = r.stamp.trim();
+        if (!k) return `A ${m} stamp has no name.`;
+        if (seen.has(k)) return `${m} ${k} is listed twice.`;
+        seen.add(k);
+        if (!pctOk(r.pct)) return `${m} ${k}: purity must be above 0 and at most 100.`;
+      }
+    }
+    return null;
+  }
+  const err = problem();
+  const patch = (m: Metal, key: number, p: Partial<StampRow>) =>
+    setRows((rs) => ({ ...rs, [m]: rs[m].map((r) => (r.key === key ? { ...r, ...p } : r)) }));
+
+  async function submit() {
+    if (err) return;
+    const side = (m: Metal) => Object.fromEntries(rows[m].map((r) => [r.stamp.trim(), Math.round(Number(r.pct) * 100)]));
+    try {
+      setPurityTable(await save.run({ gold: side('gold'), silver: side('silver') }));
+      toast.success('Stamps and purity saved');
+    } catch { /* surfaced via save.error */ }
+  }
+
+  return (
+    <Sheet title={<HeaderLabel icon={<Stamp size={18} color="var(--accent-press)" />} title="Stamps & purity" hint="the stamp list and fine-metal formula used across the app" />}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s5)' }}>
+        {(['gold', 'silver'] as const).map((m) => (
+          <div key={m}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s2)', marginBottom: 'var(--s2)' }}>
+              <CategoryBadge category={m} size="md" />
+              <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>fine = net weight × purity %</span>
+            </div>
+            <table className="table">
+              <thead><tr><th>Stamp</th><th className="num">Purity %</th><th style={{ width: 32 }} /></tr></thead>
+              <tbody>
+                {rows[m].map((r) => (
+                  <tr key={r.key}>
+                    <td><input className="input" style={{ width: 110 }} maxLength={20} aria-label={`${m} stamp name`} value={r.stamp}
+                      onChange={(e) => patch(m, r.key, { stamp: e.target.value })} /></td>
+                    <td className="num"><input className="input input--num" style={{ width: 100 }} inputMode="decimal"
+                      aria-label={`Purity percent for ${m} ${r.stamp}`} value={r.pct}
+                      onChange={(e) => patch(m, r.key, { pct: e.target.value })} /></td>
+                    <td className="num">
+                      <button aria-label={`Remove ${m} ${r.stamp}`} onClick={() => setRows((rs) => ({ ...rs, [m]: rs[m].filter((x) => x.key !== r.key) }))}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-faint)', padding: 4 }}>
+                        <Trash size={12} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <Button variant="link" leading={<Plus size={12} weight="bold" />}
+              onClick={() => { setRows((rs) => ({ ...rs, [m]: [...rs[m], { key: seq, stamp: '', pct: '' }] })); setSeq((n) => n + 1); }}>
+              Add {m} stamp
+            </Button>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s3)', marginTop: 'var(--s3)' }}>
+        <Button variant="primary" disabled={!!err || save.loading} onClick={() => void submit()}>{save.loading ? 'Saving…' : 'Save stamps'}</Button>
+        {err && <span style={{ fontSize: 'var(--t-sm)', color: 'var(--neg)' }}>{err}</span>}
+      </div>
+      {save.error && <InlineAlert message={save.error} onDismiss={save.clearError} />}
+      <div style={{ fontSize: 'var(--t-xs)', color: 'var(--text-mute)', marginTop: 'var(--s2)', lineHeight: 1.5 }}>
+        Every stamp dropdown reads this list. Changing a purity changes the fine weight shown for existing party balances of that stamp;
+        fine weights already stored on lots and tagged pieces keep the purity they were received at. A stamp in use cannot be removed.
       </div>
     </Sheet>
   );

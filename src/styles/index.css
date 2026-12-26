@@ -334,6 +334,12 @@
 /* old-gold inputs must shrink inside their 4-up grid, never overflow the slip */
 .sale-oldgold > input,
 .sale-oldgold > select { width: 100%; min-width: 0; box-sizing: border-box; }
+.og-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.og-grid.sale-oldgold { padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+.og-grid .input { height: 24px; font-size: var(--t-sm); }
+.og-val { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-family: var(--font-mono); font-size: var(--t-sm); }
+.og-x { border: 0; background: none; color: var(--text-mute); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+.og-x:hover, .og-x:focus-visible { color: var(--neg); }
 .og-cap { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); padding-left: 2px; }
 
 /* ─── Settings: a calm preferences page with a sticky index rail ─────── */
@@ -536,3 +542,41 @@ body {
     animation: none !important;
   }
 }
+
+/* ---- collapsible sidebar: click the logo or any empty part of it ---- */
+.app-side { transition: width 160ms var(--ease-out, ease-out); cursor: pointer; }
+button.app-brand { width: 100%; border: none; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.app-brand:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* main group takes the room; settings and upkeep stay pinned to the bottom */
+.app-nav--foot { flex: none; border-top: 1px solid var(--border); padding-top: 8px; padding-bottom: 8px; }
+.app-side.is-collapsed { width: 64px; }
+.app-side.is-collapsed .app-brand { justify-content: center; padding-left: 0; padding-right: 0; }
+.app-side.is-collapsed .app-brand > div:not(.app-brand__crest),
+.app-side.is-collapsed .app-nav-item .lbl,
+.app-side.is-collapsed .app-nav-item .kb,
+.app-side.is-collapsed .app-side-foot { display: none; }
+.app-side.is-collapsed .app-nav-item { justify-content: center; padding: 10px 0; gap: 0; }
+@media (prefers-reduced-motion: reduce) { .app-side { transition: none; } }
+
+/* ---- sale line items: the item name never wraps; the two derived columns give way first ---- */
+.sale-lines { container-type: inline-size; }
+.sale-lines .sale-item { display: flex; align-items: center; gap: 8px; min-width: 150px; }
+.sale-lines .sale-item__text { min-width: 0; }
+.sale-lines .sale-item__name,
+.sale-lines .sale-item__meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 1080px) { .sale-lines .sale-col-derived { display: none; } }
+
+/* ---- sale layout: entry desk + line items on the left, the counter bill on the right.
+        On a narrow window the bill drops below, so the line items keep the full width. ---- */
+.sale-shell { container-type: inline-size; overflow: auto; }
+.sale-grid {
+  display: grid; grid-template-columns: 1fr 340px; gap: var(--s4);
+  height: 100%; min-height: 0; padding: var(--s4); box-sizing: border-box;
+}
+@container (max-width: 1180px) {
+  .sale-grid { grid-template-columns: 1fr; height: auto; }
+}
+
+/* no stepper arrows on number boxes — figures are typed, never nudged */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
