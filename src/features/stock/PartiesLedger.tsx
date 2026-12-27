@@ -10,6 +10,7 @@ import { fineWeightUg } from '@shared/purity';
 import type { Party } from '@shared/ipc';
 import type { PartyPots } from '@shared/party-ledger';
 import { PaymentForm, ConversionForm, DepositForm } from './PartyActions';
+import { PartyModal } from '../masters/PartyModal';
 
 interface LedgerRow {
   id: number; ts: number; refType: string; kind: 'cash' | 'metal';
@@ -30,7 +31,9 @@ const dateOf = (ts: number) => new Date(ts * 1000).toLocaleDateString('en-GB', {
 const label = (r: LedgerRow) =>
   `${r.refType}${r.kind === 'metal' ? ` — ${r.category} ${r.stamp}` : ''}${r.note ? ` · ${r.note}` : ''}`;
 const moneyText = (n: number) => `${n < 0 ? '−' : ''}${fmtPaise(Math.abs(n))}`;
-const oweTag = (v: number) => (v < 0 ? 'owe ' : '');
+// negative pot = the shop owes the party; positive = the party owes the shop
+const oweTag = (v: number) => (v < 0 ? 'owe ' : v > 0 ? 'due ' : '');
+const potNote = (v: number) => (v < 0 ? 'we owe' : v > 0 ? 'they owe' : '');
 
 /** `opening` = cash pot minus the ledger's cash deltas; ledgerParty's running cash balance starts at 0. */
 function History({ rows, opening, view }: { rows: LedgerRow[]; opening: number; view: LedgerView }) {
@@ -90,11 +93,14 @@ function MiniChips({ pots }: { pots: PartyPots }) {
   );
 }
 
-export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
+export function PartiesLedger({ onNewBill }: { onNewBill?: () => void }) {
   const [partyId, setPartyId] = useState<number | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [query, setQuery] = useState('');
   const [view, setView] = useState<LedgerView>('all');
+  const [modal, setModal] = useState<'new' | 'edit' | null>(null);
+  // the movement history lives on its own page, opened from a small link on the party
+  const [trail, setTrail] = useState(false);
 
   const parties = useAsync<Party[]>(() => invoke(CH.partiesList), []);
   const potsAll = useAsync<Record<number, PartyPots>>(async () => {
@@ -122,11 +128,18 @@ export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
       {parties.error && <div className="jz-alert">{parties.error}</div>}
       {potsAll.error && <div className="jz-alert">{potsAll.error}</div>}
 
+      {modal && (
+        <PartyModal {...(modal === 'edit' && selected ? { party: selected } : { defaultRole: 'supplier' as const })}
+          onClose={() => setModal(null)}
+          onSaved={(p) => { setModal(null); setPartyId(p.id); void parties.reload(); }} />
+      )}
+
       <div className="pz-frame">
         <div className="pz-body">
           <div className="plist">
             <div className="psearch">
               <input aria-label="Search parties" placeholder="🔍 search parties…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <button className="act" style={{ marginTop: 8, width: '100%' }} onClick={() => setModal('new')}>＋ New party</button>
             </div>
             <div className="plist-scroll">
               {parties.loading && <div className="jz-state">Loading…</div>}
@@ -135,7 +148,7 @@ export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
                 const pp = potsAll.data?.[p.id];
                 return (
                   <button key={p.id} className={`prow${p.id === partyId ? ' sel' : ''}`} aria-pressed={p.id === partyId}
-                    onClick={() => { setPartyId(p.id); setPanel(null); }}>
+                    onClick={() => { setPartyId(p.id); setPanel(null); setTrail(false); }}>
                     <div className="nm">{p.name}</div>
                     <div className="ty">{p.role}</div>
                     {pp && <MiniChips pots={pp} />}
@@ -148,42 +161,12 @@ export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
           <div className="pdet">
             {!selected ? (
               <div className="jz-state" style={{ margin: 'auto' }}>Pick a party.</div>
-            ) : (
+            ) : trail ? (
               <>
-                <div className="pdhead">
-                  <h3>{selected.name} <span className="ty">· {selected.role}</span></h3>
-                  {pots ? (
-                    <div className="pots">
-                      <div className={`pot${pots.goldFineUg < 0 ? ' owe' : ''}`}>
-                        <div className="k">gold · fine</div>
-                        <div className="v">{fmtFineGrams(Math.abs(pots.goldFineUg))} <small>g{pots.goldFineUg < 0 ? ' owed' : ''}</small></div>
-                      </div>
-                      <div className={`pot${pots.silverFineUg < 0 ? ' owe' : ''}`}>
-                        <div className="k">silver · fine</div>
-                        <div className="v">{fmtFineGrams(Math.abs(pots.silverFineUg))} <small>g{pots.silverFineUg < 0 ? ' owed' : ''}</small></div>
-                      </div>
-                      <div className={`pot${pots.cashPaise < 0 ? ' owe' : ''}`}>
-                        <div className="k">cash</div>
-                        <div className="v">{fmtPaise(Math.abs(pots.cashPaise))} <small>{pots.cashPaise < 0 ? 'owed' : ''}</small></div>
-                      </div>
-                    </div>
-                  ) : <div className="jz-state">Loading balances…</div>}
+                <div className="pdhead" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <button className="pull" style={{ margin: 0 }} onClick={() => setTrail(false)}>← {selected.name}</button>
+                  <h3 style={{ margin: 0 }}>Audit trail <span className="ty">· every movement, newest first</span></h3>
                 </div>
-
-                <div className="acts">
-                  <button className="act" onClick={onNewBill}>＋ New bill (receive)</button>
-                  <button className={`act${panel === 'deposit' ? ' on' : ''}`} aria-pressed={panel === 'deposit'}
-                    onClick={() => setPanel(panel === 'deposit' ? null : 'deposit')}>Record deposit</button>
-                  <button className={`act${panel === 'payment' ? ' on' : ''}`} aria-pressed={panel === 'payment'}
-                    onClick={() => setPanel(panel === 'payment' ? null : 'payment')}>Record payment</button>
-                  <button className={`act${panel === 'conversion' ? ' on' : ''}`} aria-pressed={panel === 'conversion'}
-                    onClick={() => setPanel(panel === 'conversion' ? null : 'conversion')}>Record conversion</button>
-                </div>
-
-                {panel === 'deposit' && <DepositForm partyId={selected.id} onPosted={posted} />}
-                {panel === 'payment' && <PaymentForm partyId={selected.id} pots={pots} onPosted={posted} />}
-                {panel === 'conversion' && <ConversionForm partyId={selected.id} pots={pots} onPosted={posted} />}
-
                 <div className="led">
                   <div className="ledhead">
                     <span style={{ display: 'inline-flex', gap: 4 }}>
@@ -209,8 +192,52 @@ export function PartiesLedger({ onNewBill }: { onNewBill: () => void }) {
                   {history.error && <div className="jz-alert">{history.error}</div>}
                   {history.data && pots && <History rows={history.data} opening={opening} view={view} />}
                 </div>
+              </>
+            ) : (
+              <>
+                <div className="pdhead">
+                  <h3>{selected.name} <span className="ty">· {selected.role}{selected.gstin ? ` · ${selected.gstin}` : ''}</span>
+                    <button className="pull" style={{ margin: '0 0 0 10px' }} onClick={() => setModal('edit')}>edit</button>
+                  </h3>
+                  {pots ? (
+                    <div className="pots">
+                      <div className={`pot${pots.goldFineUg < 0 ? ' owe' : pots.goldFineUg > 0 ? ' due' : ''}`}>
+                        <div className="k">gold · fine</div>
+                        <div className="v">{fmtFineGrams(Math.abs(pots.goldFineUg))} <small>g {potNote(pots.goldFineUg)}</small></div>
+                      </div>
+                      <div className={`pot${pots.silverFineUg < 0 ? ' owe' : pots.silverFineUg > 0 ? ' due' : ''}`}>
+                        <div className="k">silver · fine</div>
+                        <div className="v">{fmtFineGrams(Math.abs(pots.silverFineUg))} <small>g {potNote(pots.silverFineUg)}</small></div>
+                      </div>
+                      <div className={`pot${pots.cashPaise < 0 ? ' owe' : pots.cashPaise > 0 ? ' due' : ''}`}>
+                        <div className="k">cash</div>
+                        <div className="v">{fmtPaise(Math.abs(pots.cashPaise))} <small>{potNote(pots.cashPaise)}</small></div>
+                      </div>
+                    </div>
+                  ) : <div className="jz-state">Loading balances…</div>}
+                </div>
+
+                <div className="acts">
+                  {onNewBill && <button className="act" onClick={onNewBill}>＋ New bill (receive)</button>}
+                  <button className={`act${panel === 'deposit' ? ' on' : ''}`} aria-pressed={panel === 'deposit'}
+                    onClick={() => setPanel(panel === 'deposit' ? null : 'deposit')}>Record deposit</button>
+                  <button className={`act${panel === 'payment' ? ' on' : ''}`} aria-pressed={panel === 'payment'}
+                    onClick={() => setPanel(panel === 'payment' ? null : 'payment')}>Record payment</button>
+                  <button className={`act${panel === 'conversion' ? ' on' : ''}`} aria-pressed={panel === 'conversion'}
+                    onClick={() => setPanel(panel === 'conversion' ? null : 'conversion')}>Record conversion</button>
+                </div>
+
+                {panel === 'deposit' && <DepositForm partyId={selected.id} onPosted={posted} />}
+                {panel === 'payment' && <PaymentForm partyId={selected.id} pots={pots} onPosted={posted} />}
+                {panel === 'conversion' && <ConversionForm partyId={selected.id} pots={pots} onPosted={posted} />}
+
+                <div className="pnote" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>{history.data ? `${history.data.length} movement${history.data.length === 1 ? '' : 's'} on record` : 'loading movements…'}</span>
+                  <button className="pull" style={{ margin: 0 }} onClick={() => setTrail(true)}>audit trail →</button>
+                </div>
                 <div className="pnote">
-                  Red = we owe the party · green = reduces what we owe. Gold and silver never net against cash.
+                  Red = we owe the party · green = the party owes us, or what we owe going down. A balance can go either side of zero.
+                  Gold and silver never net against cash.
                 </div>
               </>
             )}

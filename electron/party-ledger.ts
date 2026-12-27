@@ -39,17 +39,24 @@ const AUDIT_INSERT = `INSERT INTO audit_log (actor, entity, entity_id, action, b
 
 // Reclassifies value between a party's metal pot and cash pot at the caller's rate.
 // party_ledger ONLY: no physical movement, so no metal_ledger/cash_ledger rows.
-// ponytail: fixed debit/credit pair assumes a party the shop owes (supplier/karigar);
-// a receivable-direction party needs the opposite pair.
+// The pair of legs follows the SOURCE pot's sign, so it works for either kind of party:
+//   shop owes the source (pot ≤ 0): debit the source, credit the other pot (the shop now owes that instead);
+//   party owes the source (pot > 0): credit the source, debit the other pot (the party now owes that instead).
 export function postConversion(db: Database.Database, input: ConversionInput, actor = 'system'): void {
   db.transaction(() => {
     const amount = Math.round((fineWeightUg(input.grossUg, input.category, input.stamp) * input.ratePaisePerG) / 1_000_000);
+    if (amount === 0) throw new Error(`unknown stamp '${input.stamp}' for ${input.category}`);
+    const pots = partyPots(db, input.partyId);
+    const toCash = input.direction === 'metalToCash';
+    const source = toCash ? (input.category === 'gold' ? pots.goldFineUg : pots.silverFineUg) : pots.cashPaise;
+    const receivable = source > 0;
+    // which pot each leg debits: for a payable the source is debited, for a receivable it is credited
+    const metalDebit = toCash !== receivable;
     const ins = db.prepare(PL_INSERT);
     const note = `convert ${input.direction} @ ${input.ratePaisePerG}/g fine`;
-    const toCash = input.direction === 'metalToCash';
-    ins.run(input.partyId, 'convert', 'metal', input.category, input.stamp, toCash ? input.grossUg : 0, toCash ? 0 : input.grossUg, note);
-    ins.run(input.partyId, 'convert', 'cash', null, null, toCash ? 0 : amount, toCash ? amount : 0, note);
-    db.prepare(AUDIT_INSERT).run(actor, input.partyId, 'convert', JSON.stringify({ ...input, amountPaise: amount }));
+    ins.run(input.partyId, 'convert', 'metal', input.category, input.stamp, metalDebit ? input.grossUg : 0, metalDebit ? 0 : input.grossUg, note);
+    ins.run(input.partyId, 'convert', 'cash', null, null, metalDebit ? 0 : amount, metalDebit ? amount : 0, note);
+    db.prepare(AUDIT_INSERT).run(actor, input.partyId, 'convert', JSON.stringify({ ...input, amountPaise: amount, receivable }));
   })();
 }
 
@@ -57,7 +64,7 @@ export function postConversion(db: Database.Database, input: ConversionInput, ac
 // credit of the deposit's value in the OTHER denomination at the live rate. The credit
 // is sign-emergent — it draws down a party who owes the shop, or builds the advance of a
 // party the shop owes — so no direction is needed. Deliberately not blocked by pot sign
-// (unlike postConversion/recordPayment), since a deposit is valid against any balance.
+// since a deposit is valid against any balance.
 export function postDeposit(db: Database.Database, input: DepositInput, actor = 'system'): void {
   db.transaction(() => {
     const ins = db.prepare(PL_INSERT);
@@ -88,20 +95,35 @@ export function postDeposit(db: Database.Database, input: DepositInput, actor = 
   })();
 }
 
-// Shop pays the party: debit reduces the shop-owes pot, and the real outflow hits the shop ledgers.
+// A payment between the shop and a party, in either direction. Balances may cross zero: paying a
+// party more than is owed leaves them owing the shop, and the reverse.
+//   out: shop pays the party  — party_ledger debit, cash/metal leaves the shop.
+//   in : party pays the shop  — party_ledger credit, cash/metal enters the shop.
 export function recordPayment(db: Database.Database, input: PaymentInput, actor = 'system'): void {
   db.transaction(() => {
     const ins = db.prepare(PL_INSERT);
+    const out = input.direction !== 'in';
+    const note = out ? 'payment' : 'receipt';
     if (input.cashPaise > 0) {
-      ins.run(input.partyId, 'payment', 'cash', null, null, input.cashPaise, 0, 'payment');
-      db.prepare(`INSERT INTO cash_ledger (ref_type, party_id, debit_paise, credit_paise, note) VALUES ('payment', ?, 0, ?, 'payment')`)
-        .run(input.partyId, input.cashPaise);
+      ins.run(input.partyId, 'payment', 'cash', null, null, out ? input.cashPaise : 0, out ? 0 : input.cashPaise, note);
+      db.prepare(`INSERT INTO cash_ledger (ref_type, party_id, debit_paise, credit_paise, note) VALUES ('payment', ?, ?, ?, ?)`)
+        .run(input.partyId, out ? 0 : input.cashPaise, out ? input.cashPaise : 0, note);
+    }
+    const bank = input.bankPaise ?? 0;
+    if (bank > 0) {
+      ins.run(input.partyId, 'payment', 'cash', null, null, out ? bank : 0, out ? 0 : bank, `${note} (bank)`);
+      db.prepare(`INSERT INTO bank_ledger (ref_type, party_id, debit_paise, credit_paise, note) VALUES ('payment', ?, ?, ?, ?)`)
+        .run(input.partyId, out ? 0 : bank, out ? bank : 0, note);
     }
     if (input.metal) {
       const { category, stamp, grossUg } = input.metal;
-      ins.run(input.partyId, 'payment', 'metal', category, stamp, grossUg, 0, 'payment');
-      db.prepare(`INSERT INTO metal_ledger (ref_type, party_id, category, stamp, debit_ug, credit_ug, note) VALUES ('payment', ?, ?, ?, 0, ?, 'payment')`)
-        .run(input.partyId, category, stamp, grossUg);
+      if (fineWeightUg(grossUg, category, stamp) === 0) throw new Error(`unknown stamp '${stamp}' for ${category}`);
+      // the metal leg may run the other way from the cash leg in the same payment
+      const mOut = (input.metalDirection ?? input.direction) !== 'in';
+      const mNote = mOut ? 'payment' : 'receipt';
+      ins.run(input.partyId, 'payment', 'metal', category, stamp, mOut ? grossUg : 0, mOut ? 0 : grossUg, mNote);
+      db.prepare(`INSERT INTO metal_ledger (ref_type, party_id, category, stamp, debit_ug, credit_ug, note) VALUES ('payment', ?, ?, ?, ?, ?, ?)`)
+        .run(input.partyId, category, stamp, mOut ? 0 : grossUg, mOut ? grossUg : 0, mNote);
     }
     db.prepare(AUDIT_INSERT).run(actor, input.partyId, 'payment', JSON.stringify(input));
   })();

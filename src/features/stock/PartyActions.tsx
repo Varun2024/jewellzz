@@ -28,10 +28,6 @@ function StampPick({ category, stamp, onCategory, onStamp }: {
   );
 }
 
-const NOT_PAYABLE = "This party owes the shop — settling a receivable isn't supported yet.";
-// Backend postConversion/recordPayment only post correctly against a pot the shop OWES (negative).
-const owed = (pots: PartyPots, c: Category) => (c === 'gold' ? pots.goldFineUg : pots.silverFineUg) < 0;
-
 /** Fine-metal rate (24K gold / 999 silver) in ₹/g as a string, or '' when none is set. */
 function marketRate(category: Category, rates: MetalRate[]): string {
   const stamp = category === 'gold' ? '24k' : '999';
@@ -39,57 +35,83 @@ function marketRate(category: Category, rates: MetalRate[]): string {
   return r ? String(r.ratePaisePerG / 100) : '';
 }
 
+type Dir = 'out' | 'in';
+function DirPick({ value, onChange, out, into }: { value: Dir; onChange: (d: Dir) => void; out: string; into: string }) {
+  return (
+    <span className="dir">
+      <button className={value === 'out' ? 'on' : ''} aria-pressed={value === 'out'} onClick={() => onChange('out')}>{out}</button>
+      <button className={value === 'in' ? 'on' : ''} aria-pressed={value === 'in'} onClick={() => onChange('in')}>{into}</button>
+    </span>
+  );
+}
+
+/** One payment can carry cash and metal together, each going its own way
+ *  (they pay cash while we hand back metal, and so on). */
 export function PaymentForm({ partyId, pots, onPosted }: { partyId: number; pots: PartyPots | undefined; onPosted: () => void }) {
+  // Each leg defaults to the direction that brings its own balance towards zero.
+  const [cashDirEdit, setCashDirEdit] = useState<Dir | null>(null);
+  const [metalDirEdit, setMetalDirEdit] = useState<Dir | null>(null);
   const [cash, setCash] = useState('');
-  const [withMetal, setWithMetal] = useState(false);
+  const [bank, setBank] = useState('');
   const [category, setCategory] = useState<Category>('gold');
   const [stamp, setStamp] = useState('');
   const [gross, setGross] = useState('');
   const pay = useMutation<PaymentInput, unknown>((p) => invoke(CH.partyPay, p));
 
-  const cashPaise = cash.trim() === '' ? 0 : num(cash) ? rupeesToPaise(num(cash)) : -1;
+  const metalPot = !pots ? 0 : category === 'gold' ? pots.goldFineUg : pots.silverFineUg;
+  const cashDir: Dir = cashDirEdit ?? (pots && pots.cashPaise > 0 ? 'in' : 'out');
+  const metalDir: Dir = metalDirEdit ?? (metalPot > 0 ? 'in' : 'out');
+
+  const cashBad = cash.trim() !== '' && !num(cash);
+  const cashPaise = num(cash) ? rupeesToPaise(num(cash)) : 0;
+  const bankBad = bank.trim() !== '' && !num(bank);
+  const bankPaise = num(bank) ? rupeesToPaise(num(bank)) : 0;
+  const grossBad = gross.trim() !== '' && !num(gross);
   const grossUg = num(gross) ? gramsToUg(num(gross)) : 0;
-  const metalOk = !withMetal || (stampsFor(category).includes(stamp) && grossUg >= 1);
-  const blocked = !pots ? 'Loading balances…'
-    : cashPaise > 0 && pots.cashPaise >= 0 ? NOT_PAYABLE
-    : withMetal && !owed(pots, category) ? NOT_PAYABLE : null;
-  const valid = !blocked && cashPaise >= 0 && metalOk && (cashPaise > 0 || (withMetal && grossUg >= 1));
+  const hasMetal = grossUg >= 1;
+  const stampOk = stampsFor(category).includes(stamp);
+  const problem = cashBad ? 'Enter a valid cash amount, or clear it.'
+    : bankBad ? 'Enter a valid bank amount, or clear it.'
+    : grossBad ? 'Enter a valid metal weight, or clear it.'
+    : hasMetal && !stampOk ? 'Pick the stamp of the metal.'
+    : cashPaise === 0 && bankPaise === 0 && !hasMetal ? 'Enter cash, bank, metal, or any mix.' : null;
 
   async function submit() {
-    if (!valid) return;
+    if (problem) return;
     const payload: PaymentInput = {
       partyId,
+      direction: cashDir,
       cashPaise,
-      ...(withMetal ? { metal: { category, stamp, grossUg } } : {}),
+      bankPaise,
+      ...(hasMetal ? { metalDirection: metalDir, metal: { category, stamp, grossUg } } : {}),
     };
     try {
       await pay.run(payload);
-      setCash(''); setGross(''); setStamp(''); setWithMetal(false);
+      setCash(''); setBank(''); setGross(''); setStamp(''); setCashDirEdit(null); setMetalDirEdit(null);
       onPosted();
     } catch { /* surfaced via pay.error */ }
   }
 
   return (
     <div className="composer">
-      <div className="ct">Record payment · shop pays the party</div>
+      <div className="ct">Record payment · cash, bank, metal, or any mix in one entry</div>
       {pay.error && <div className="jz-alert">{pay.error}</div>}
       <div className="crow">
-        <input aria-label="Cash paid ₹" inputMode="decimal" placeholder="cash ₹" value={cash} onChange={(e) => setCash(e.target.value)} style={{ width: 130 }} />
-        <label>
-          <input type="checkbox" checked={withMetal} onChange={(e) => setWithMetal(e.target.checked)} />
-          include metal
-        </label>
-        {withMetal && (
-          <>
-            <StampPick category={category} stamp={stamp} onCategory={(c) => { setCategory(c); setStamp(''); }} onStamp={setStamp} />
-            <input aria-label="Gross grams paid" inputMode="decimal" placeholder="gross g" value={gross} onChange={(e) => setGross(e.target.value)} style={{ width: 100 }} />
-          </>
-        )}
-        <button className="post" disabled={!valid || pay.loading} onClick={() => void submit()}>
+        <span className="arrow" style={{ minWidth: 44 }}>money</span>
+        <DirPick value={cashDir} onChange={setCashDirEdit} out="we pay" into="they pay" />
+        <input aria-label="Cash ₹" inputMode="decimal" placeholder="cash ₹" value={cash} onChange={(e) => setCash(e.target.value)} style={{ width: 130 }} />
+        <input aria-label="Bank or UPI ₹" inputMode="decimal" placeholder="bank / UPI ₹" value={bank} onChange={(e) => setBank(e.target.value)} style={{ width: 130 }} />
+      </div>
+      <div className="crow" style={{ marginTop: 8 }}>
+        <span className="arrow" style={{ minWidth: 44 }}>metal</span>
+        <DirPick value={metalDir} onChange={setMetalDirEdit} out="we give" into="they give" />
+        <StampPick category={category} stamp={stamp} onCategory={(c) => { setCategory(c); setStamp(''); setMetalDirEdit(null); }} onStamp={setStamp} />
+        <input aria-label="Gross grams" inputMode="decimal" placeholder="gross g" value={gross} onChange={(e) => setGross(e.target.value)} style={{ width: 100 }} />
+        <button className="post" disabled={!!problem || pay.loading} onClick={() => void submit()}>
           {pay.loading ? 'Posting…' : 'Post payment'}
         </button>
       </div>
-      {blocked && <div className="blocked">{blocked}</div>}
+      {problem && (cash.trim() !== '' || bank.trim() !== '' || gross.trim() !== '') && <div className="blocked">{problem}</div>}
     </div>
   );
 }
@@ -184,11 +206,11 @@ export function ConversionForm({ partyId, pots, onPosted }: { partyId: number; p
   const rateStr = rateEdit ?? market;
   const ratePaisePerG = num(rateStr) ? rupeesToPaise(num(rateStr)) : 0;
   const grossUg = num(gross) ? gramsToUg(num(gross)) : 0;
-  // metal -> cash draws down the metal pot; cash -> metal draws down the cash pot. Each must be one the shop owes.
-  const blocked = !pots ? 'Loading balances…'
-    : direction === 'metalToCash' ? (owed(pots, category) ? null : NOT_PAYABLE)
-    : pots.cashPaise < 0 ? null : NOT_PAYABLE;
-  const valid = !blocked && stampsFor(category).includes(stamp) && grossUg >= 1 && ratePaisePerG >= 1;
+  // The conversion moves value out of the SOURCE pot into the other one. Whichever side owes it, the
+  // backend picks the matching pair of legs, so a balance at or past zero is never a blocker.
+  const source = !pots ? 0 : direction === 'metalToCash' ? (category === 'gold' ? pots.goldFineUg : pots.silverFineUg) : pots.cashPaise;
+  const who = source > 0 ? 'the party owes this — it moves to what they owe in' : 'the shop owes this — it moves to what the shop owes in';
+  const valid = stampsFor(category).includes(stamp) && grossUg >= 1 && ratePaisePerG >= 1;
 
   // Display-only preview; the backend recomputes and persists the real amount from the posted rate.
   const fineUg = valid ? fineWeightUg(grossUg, category, stamp) : 0;
@@ -230,7 +252,7 @@ export function ConversionForm({ partyId, pots, onPosted }: { partyId: number; p
           {conv.loading ? 'Posting…' : 'Post conversion'}
         </button>
       </div>
-      {blocked && <div className="blocked">{blocked}</div>}
+      {pots && <div className="blocked" style={{ color: 'var(--mut)' }}>{who} {direction === 'metalToCash' ? 'cash' : 'metal'}.</div>}
       {!market && !rates.loading && <div className="blocked" style={{ color: 'var(--mut)' }}>No market rate set for this metal — enter the rate.</div>}
     </div>
   );

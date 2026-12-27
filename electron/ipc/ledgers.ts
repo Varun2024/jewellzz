@@ -4,7 +4,8 @@ import { CH, LedgerRange } from '../../shared/ipc';
 import { on } from './_shared';
 
 export function register(ipc: IpcMain): void {
-  on(ipc, CH.ledgerCash, LedgerRange, (r) => {
+  // cash drawer and bank share one shape: money rows with a running balance
+  const moneyLedger = (table: 'cash_ledger' | 'bank_ledger') => (r: LedgerRange) => {
     const db = getDb();
     const clauses: string[] = [];
     const args: any[] = [];
@@ -16,7 +17,7 @@ export function register(ipc: IpcMain): void {
       .prepare(
         `SELECT id, ts, ref_type as refType, ref_id as refId, party_id as partyId,
                 debit_paise as debitPaise, credit_paise as creditPaise, note
-         FROM cash_ledger ${where} ORDER BY ts, id`,
+         FROM ${table} ${where} ORDER BY ts, id`,
       )
       .all(...args) as any[];
     let bal = 0;
@@ -24,7 +25,9 @@ export function register(ipc: IpcMain): void {
       bal += r.debitPaise - r.creditPaise;
       return { ...r, balancePaise: bal };
     });
-  });
+  };
+  on(ipc, CH.ledgerCash, LedgerRange, moneyLedger('cash_ledger'));
+  on(ipc, CH.ledgerBank, LedgerRange, moneyLedger('bank_ledger'));
 
   on(ipc, CH.ledgerMetal, LedgerRange, (r) => {
     const db = getDb();
