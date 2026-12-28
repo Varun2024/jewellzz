@@ -395,6 +395,7 @@ table.pc input { font-family: var(--font-mono); text-align: right; border: 1px s
 .pot .v { font-family: var(--font-mono); font-size: 22px; font-weight: 700; margin-top: 4px; }
 .pot .v small { font-size: 12px; color: var(--mut); font-weight: 500; }
 .pot.owe .v { color: #a0522d; }
+.pot.due .v { color: #2e7d43; }
 .acts { display: flex; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .act { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit; color: var(--ink); }
 .act.on { background: var(--gold); color: #fff; border-color: var(--gold); }
@@ -421,3 +422,28 @@ table.lg td.w { font-family: inherit; font-weight: 600; text-align: left; }
 .lg .pos { color: #a0522d; } .lg .neg { color: #2e7d43; }
 .runbal { color: var(--mut); font-size: 12px; }
 .pnote { font-size: 11px; color: var(--mut); padding: 8px 20px; border-top: 1px solid var(--line); background: var(--card); }
+
+/* ─── v0.1.1 feedback additions ─────────────────────────────────────── */
+/* search list inside the stock screens: let the list escape the cell and match the local inputs */
+.jz .pk > input { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: #fff; font-family: inherit; font-size: 14px; }
+.rz-party .pk { min-width: 260px; }
+.src .pk { margin-bottom: 14px; }
+table.lines td:first-child .pk > input { text-align: left; max-width: none; min-width: 190px; }
+table.lines td { overflow: visible; }
+
+/* GST strip on a received bill — only there when the bill is a GST bill */
+.rz-gst {
+  display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end;
+  padding: 12px 18px; background: #fbf6e9; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.rz-gst .rz-fld input { width: 130px; }
+.rz-gst .mono { font-family: var(--font-mono); font-size: 14px; }
+
+/* session panni on the tag screen */
+.tz-panni { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--mut); }
+.tz-panni input { width: 84px; border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font-family: var(--font-mono); }
+
+/* untagged lots on the count screen */
+.cz-lot { display: grid; grid-template-columns: 1fr 110px 110px 90px 60px; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.cz-lot input { border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font-family: var(--font-mono); width: 100%; }
+.cz-lot .d-ok { color: #2e7d43; } .cz-lot .d-off { color: #b03a24; font-weight: 700; }
