@@ -447,3 +447,88 @@ table.lines td { overflow: visible; }
 .cz-lot { display: grid; grid-template-columns: 1fr 110px 110px 90px 60px; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
 .cz-lot input { border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font-family: var(--font-mono); width: 100%; }
 .cz-lot .d-ok { color: #2e7d43; } .cz-lot .d-off { color: #b03a24; font-weight: 700; }
+
+/* Stock tables follow the app's ledger-row rules (see tokens.css): figures never wrap, sentences
+   wrap on whole words with no stray last word, and the words column keeps a readable width. */
+table.lg td, table.pc td { white-space: nowrap; }
+table.lg td.w { white-space: normal; text-wrap: pretty; min-width: 240px; line-height: 1.45; }
+table.lg th, table.pc th, table.lines th { white-space: nowrap; }
+table.lg tbody tr:last-child td, table.pc tbody tr:last-child td { border-bottom: 0; }
+table.lg tbody tr:hover td { background: rgba(184, 137, 46, 0.05); }
+.jz :has(> table.lg) { overflow-x: auto; }
+
+/* --- Parties: buttons and table follow the app-wide system (tokens.css .btn / ledger rows) --- */
+.act { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: #fff; font-size: 13px; font-weight: 500; color: var(--ink);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background 120ms ease-out, border-color 120ms ease-out; }
+.act:hover { background: #fbf6ea; border-color: #cbbfa6; }
+.act:focus-visible, .crow .post:focus-visible, .chipbtn:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(184, 137, 46, 0.35); }
+/* an open panel's button reads as pressed, not as a second primary */
+.act.on { background: #fbf3e2; border-color: var(--gold); color: #7a5a14; box-shadow: inset 0 -2px 0 var(--gold); }
+.act--go { background: var(--gold); border-color: var(--gold); color: #fff; }
+.act--go:hover { background: #a37824; border-color: #a37824; }
+.crow .post { height: 34px; padding: 0 16px; border-radius: 8px; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; }
+.crow .post:hover:not(:disabled) { background: #a37824; }
+/* small text actions inside the party page become quiet filled buttons, as in table rows */
+.pz-frame .pull { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 8px; background: rgba(20, 18, 16, 0.07);
+  color: var(--ink); font-size: 12px; font-weight: 500; }
+.pz-frame .pull:hover { background: rgba(20, 18, 16, 0.13); }
+.chipbtn { height: 24px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--mut); font: inherit; font-size: 12px;
+  text-transform: capitalize; cursor: pointer; }
+.chipbtn.on { background: var(--gold); border-color: var(--gold); color: #fff; font-weight: 600; }
+.pnote { font-size: 12px; }
+
+/* the movements table is a ledger-row table: header band, padded rows, words column wraps */
+table.lg { border-collapse: separate; border-spacing: 0; font-size: 13px; }
+table.lg th { padding: 10px 14px 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; background: #fbf6ea; border-bottom: 1px solid #cbbfa6; }
+table.lg td { padding: 11px 14px; line-height: 1.45; }
+table.lg th:first-child, table.lg td:first-child { padding-left: 18px; }
+table.lg th:last-child, table.lg td:last-child { padding-right: 18px; }
+
+/* --- How stock flows: the reference page ------------------------------------------------- */
+.sg { display: flex; flex-direction: column; gap: 22px; max-width: 1280px; }
+.sg-head { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.sg-head h1 { margin: 0; font-family: 'Fraunces', serif; font-style: italic; font-weight: 500; font-size: 26px; }
+.sg-head p { margin: 6px 0 0; max-width: 68ch; color: var(--mut); line-height: 1.5; }
+.sg-go { display: flex; gap: 8px; flex-wrap: wrap; }
+.sg-section h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.sg-hint { margin: 2px 0 12px; font-size: 13px; color: var(--mut); }
+.sg-card { border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
+
+/* one row per shelf: in → shelf → out */
+.sg-lanes { display: flex; flex-direction: column; gap: 26px; }
+.sg-lane { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(200px, 250px) 28px minmax(0, 1fr); align-items: stretch; }
+.sg-arrow { display: flex; align-items: center; justify-content: center; color: var(--gold); font-size: 20px; }
+.sg-flows { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 12px 16px; }
+.sg-flows__title { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mut); margin-bottom: 6px; }
+.sg-flows ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sg-flows li { display: flex; flex-direction: column; gap: 1px; padding: 7px 0; border-top: 1px dashed var(--line); }
+.sg-flows li:first-child { border-top: 0; }
+.sg-flows li b { font-weight: 500; font-size: 14px; text-wrap: pretty; }
+.sg-flows li span { font-family: var(--font-mono); font-size: 11.5px; color: var(--mut); }
+.sg-flows--in { border-left: 3px solid #2e7d43; }
+.sg-flows--out { border-right: 3px solid #a0522d; }
+
+.sg-shelf { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 16px; border-radius: 12px; text-align: center;
+  background: #0f2a26; color: #f6f2ea; box-shadow: 0 8px 22px rgba(15, 42, 38, 0.18); }
+.sg-shelf--pieces { background: #7a5a14; }
+.sg-shelf--old { background: #5b4a3a; }
+.sg-shelf__name { font-family: 'Fraunces', serif; font-style: italic; font-size: 19px; }
+.sg-shelf__held { font-size: 12.5px; line-height: 1.45; opacity: 0.9; text-wrap: balance; }
+.sg-shelf__unit { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
+/* lots and pieces trade stock with each other: the link sits in the gap between the two rows */
+.sg-link { position: absolute; left: 0; right: 0; bottom: -25px; display: flex; justify-content: center; gap: 14px; font-size: 12px; font-weight: 600; color: var(--gold); }
+
+.sg-aside { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.sg-aside__card { border: 1px dashed #cbbfa6; border-radius: 12px; background: var(--parch); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.sg-aside__name { font-weight: 600; }
+.sg-aside__means { font-size: 13px; color: var(--mut); line-height: 1.45; text-wrap: pretty; }
+.sg-aside__back { font-family: var(--font-mono); font-size: 11.5px; }
+.sg-aside__back span { display: block; font-family: inherit; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mut); }
+@media (max-width: 1100px) {
+  .sg-lane { grid-template-columns: 1fr; gap: 8px; }
+  .sg-arrow { transform: rotate(90deg); }
+  .sg-link { position: static; margin-top: 6px; }
+}
+/* the movement text takes the spare width, so a long entry stays on one or two full lines */
+table.lg td.w { width: 55%; }
+table.lg th:nth-child(2) { text-align: left; }

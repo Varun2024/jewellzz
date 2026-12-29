@@ -10,10 +10,11 @@ import { CH, invoke } from '@/lib/ipc';
 import { useMutation, errText } from '@/lib/useAsync';
 import type { Item, Party, SearchHit, SalePosted, MetalRate, Bunch } from '@shared/ipc';
 type Printed = { path: string; printed?: string; printError?: string };
-import type { Piece } from '@shared/inventory';
+import type { Piece, OpenLot } from '@shared/inventory';
 import { UG_PER_GRAM, UG_PER_CARAT } from '@shared/weight';
 import { useSaleDraft, makeDraftLine, type RateMap, type DraftLine } from './useSaleDraft';
 import { OldGoldRows } from './OldGoldRows';
+import { SALE_OPEN_KEY } from '../stock/useScanner';
 import { useAnimatedNumber } from '@/lib/useAnimatedNumber';
 import { Weighing } from '@/components/Weighing';
 import { bell as playBell } from '@/lib/sound';
@@ -33,6 +34,9 @@ export function SaleScreen() {
   const [companyStateCode, setCompanyStateCode] = useState('');
   const [items, setItems] = useState<Item[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
+  // untagged stock, so a line typed in without a tag can still come off a lot
+  const [lots, setLots] = useState<OpenLot[]>([]);
+  const reloadLots = () => invoke<OpenLot[]>(CH.lotsList).then(setLots).catch(() => undefined);
   const [rates, setRates] = useState<RateMap>({});
   const [partyQ, setPartyQ] = useState('');
   const [partyHits, setPartyHits] = useState<Party[]>([]);
@@ -95,14 +99,21 @@ export function SaleScreen() {
   useEffect(() => {
     (async () => {
       try {
-        const [co, its, ps, rs] = await Promise.all([
+        const [co, its, ps, rs, ls] = await Promise.all([
           invoke<any>(CH.companyGet),
           invoke<Item[]>(CH.itemsList),
           invoke<Party[]>(CH.partiesList),
           invoke<MetalRate[]>(CH.ratesList),
+          invoke<OpenLot[]>(CH.lotsList),
         ]);
+        setLots(ls);
         if (co?.state_code) setCompanyStateCode(co.state_code);
         setItems(its); setParties(ps);
+        // another screen can start the bill for a party (Parties → New sale bill); read once
+        const asked = Number(sessionStorage.getItem(SALE_OPEN_KEY));
+        sessionStorage.removeItem(SALE_OPEN_KEY);
+        const start = ps.find((p) => p.id === asked);
+        if (start) pickParty(start);
         const rateMap: RateMap = {};
         for (const r of rs) rateMap[`${r.category}|${r.stamp}`] = r.ratePaisePerG / 100;
         setRates(rateMap);
@@ -158,8 +169,22 @@ export function SaleScreen() {
     setPartyQ(p.name); setPartyHits([]); setOpenList(null);
     setTimeout(() => itemInputRef.current?.focus(), 20);
   }
+  /** Untagged lots a loose line of this design can be sold from, oldest first. Only weighed metal is kept in lots. */
+  const lotsOf = (itemId: number) => lots.filter((l) => l.itemId === itemId).sort((a, b) => a.id - b.id);
+  const drawsFromLot = (l: { unit: string; category: string; pieceId?: number }) =>
+    l.pieceId === undefined && l.unit === 'gms' && (l.category === 'gold' || l.category === 'silver');
+  /** The stamp and rate a line takes on when it is pointed at a lot. */
+  const lotPatch = (lot: OpenLot, category: string): Partial<DraftLine> => ({
+    lotId: lot.id, stamp: lot.stamp, ...(lot.stamp && rates[`${category}|${lot.stamp}`] ? { ratePerUnit: rates[`${category}|${lot.stamp}`] } : {}),
+  });
+
   function pickItem(it: Item) {
-    addLine(it);
+    const base = makeDraftLine(it, rates);
+    // a loose line comes off the oldest lot of the design, the design's own stamp first
+    const own = lotsOf(it.id);
+    const lot = drawsFromLot(base) ? own.find((l) => l.stamp === it.stamp) ?? own[0] : undefined;
+    if (lot) setDraft((d) => ({ ...d, lines: [...d.lines, { ...base, ...lotPatch(lot, it.category) }] }));
+    else addLine(it);
     setItemQ(''); setItemHits([]);
     itemInputRef.current?.focus();
   }
@@ -257,7 +282,9 @@ export function SaleScreen() {
         wastageMode: l.wastage_mode, wastageValue: l.wastage_value / 100,
         gstPct: l.gst_bp / 100, stoneValue: (l.stone_paise ?? 0) / 100, hasStone: (l.stone_paise ?? 0) > 0,
         ...(l.piece_id ? { pieceId: l.piece_id } : {}),
+        ...(!l.piece_id && l.lot_id ? { lotId: l.lot_id } : {}),
       }));
+      void reloadLots(); // the cancel just put this bill's loose weight back into its lots
       setDraft({
         partyId: d.sale.party_id, partyStateCode: party?.stateCode ?? d.sale.party_state ?? '', lines,
         discount: d.sale.discount_paise / 100, gstInclusive: !!d.sale.gst_inclusive, roundOff: null,
@@ -284,6 +311,7 @@ export function SaleScreen() {
     try {
       const res = await postMut.run(replaces ? { ...payload, replacesSaleId: replaces.id } : payload);
       setReplaces(null);
+      void reloadLots();
       setLastPosted(res);
       setEmphasizePost(true);
       setTimeout(() => setEmphasizePost(false), 500);
@@ -327,7 +355,18 @@ export function SaleScreen() {
     );
   }
 
-  const canPost = !!draft.partyId && draft.lines.length > 0 && !postMut.loading && !printMut.loading;
+  // loose lines cannot take more out of a lot than it holds (several lines may share one lot)
+  const lotProblem = (() => {
+    const want = new Map<number, number>();
+    for (const l of draft.lines) if (l.lotId !== undefined && l.pieceId === undefined) want.set(l.lotId, (want.get(l.lotId) ?? 0) + Math.round(l.weight * UG_PER_GRAM));
+    for (const [lotId, ug] of want) {
+      const lot = lots.find((x) => x.id === lotId);
+      if (!lot) return `Lot #${lotId} is no longer in stock — pick another lot for that line.`;
+      if (ug > lot.remainingWtUg) return `Lot #${lotId} (${lot.itemName}) holds ${(lot.remainingWtUg / UG_PER_GRAM).toFixed(3)} g, but this bill takes ${(ug / UG_PER_GRAM).toFixed(3)} g from it.`;
+    }
+    return null;
+  })();
+  const canPost = !!draft.partyId && draft.lines.length > 0 && !lotProblem && !postMut.loading && !printMut.loading;
   const saleDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }).toUpperCase();
 
   return (
@@ -541,6 +580,27 @@ export function SaleScreen() {
                               </div>
                             </div>
                           </div>
+                          {drawsFromLot(l) && (
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>
+                              from
+                              <select
+                                className="input" style={{ height: 24, fontSize: 'var(--t-xs)', maxWidth: 230 }}
+                                aria-label={`Stock lot for ${l.description}`}
+                                value={l.lotId ?? ''}
+                                onChange={(e) => {
+                                  const lot = lots.find((x) => x.id === Number(e.target.value));
+                                  // "not from stock" leaves the lot off: nothing is taken out of stock for this line
+                                  updLine(l.key, lot ? lotPatch(lot, l.category) : { lotId: undefined });
+                                }}
+                              >
+                                {lotsOf(l.itemId).map((lot) => (
+                                  <option key={lot.id} value={lot.id}>lot #{lot.id} · {lot.stamp} · {(lot.remainingWtUg / UG_PER_GRAM).toFixed(3)} g left</option>
+                                ))}
+                                <option value="">not from stock</option>
+                              </select>
+                              {l.lotId === undefined && <span style={{ color: 'var(--neg)' }}>{lotsOf(l.itemId).length ? 'stock will not go down' : 'no untagged stock of this design'}</span>}
+                            </label>
+                          )}
                           {l.hasStone && (
                             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>
                               stone ₹
@@ -712,7 +772,7 @@ export function SaleScreen() {
                 onChange={(e) => setDraft((d) => ({ ...d, cash: Number(e.target.value) || 0 }))}
               />
             </dd>
-            <dt>Bank</dt>
+            <dt>Bank / UPI</dt>
             <dd>
               <input
                 className="input input--num"
@@ -756,6 +816,7 @@ export function SaleScreen() {
             {estimateMut.loading ? 'Preparing…' : 'Estimate only'}
           </Button>
 
+          {lotProblem && <InlineAlert message={lotProblem} />}
           {err && <InlineAlert message={err} onDismiss={() => setErr('')} />}
           {estimateMut.error && <InlineAlert message={estimateMut.error} onDismiss={estimateMut.clearError} />}
           {shareMut.error && <InlineAlert message={shareMut.error} onDismiss={shareMut.clearError} />}

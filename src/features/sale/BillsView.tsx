@@ -74,7 +74,7 @@ export function BillsView({ onCorrect }: { onCorrect: (bill: BillRow) => void })
                 <tr>
                   <th style={{ width: 120 }}>Bill</th><th style={{ width: 96 }}>Date</th><th>Customer</th>
                   <th className="num" style={{ width: 120 }}>Total</th><th className="num" style={{ width: 110 }}>Balance</th>
-                  <th style={{ width: 230 }}>Status</th><th style={{ width: 250 }} />
+                  <th style={{ width: 200 }}>Status</th><th style={{ width: 1 }} aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -97,11 +97,11 @@ export function BillsView({ onCorrect }: { onCorrect: (bill: BillRow) => void })
                         </span>
                       </td>
                       <td className="num">
-                        <span style={{ display: 'inline-flex', gap: 'var(--s2)' }}>
-                          <Button variant="link" disabled={print.loading} onClick={() => void print.run({ id: b.id }).catch(() => undefined)}>print</Button>
-                          {!cancelled && <Button variant="link" onClick={() => setReturning(b)}>return…</Button>}
-                          {!cancelled && b.returnedPaise === 0 && <Button variant="link" onClick={() => setCancelling({ bill: b, correct: true })}>correct…</Button>}
-                          {!cancelled && b.returnedPaise === 0 && <Button variant="link" style={{ color: 'var(--neg)' }} onClick={() => setCancelling({ bill: b, correct: false })}>cancel…</Button>}
+                        <span className="btn-row">
+                          <Button className="btn--sm" disabled={print.loading} onClick={() => void print.run({ id: b.id }).catch(() => undefined)}>Print</Button>
+                          {!cancelled && <Button className="btn--sm" onClick={() => setReturning(b)}>Return</Button>}
+                          {!cancelled && b.returnedPaise === 0 && <Button className="btn--sm" onClick={() => setCancelling({ bill: b, correct: true })}>Correct</Button>}
+                          {!cancelled && b.returnedPaise === 0 && <Button className="btn--sm btn--danger" onClick={() => setCancelling({ bill: b, correct: false })}>Cancel</Button>}
                         </span>
                       </td>
                     </tr>

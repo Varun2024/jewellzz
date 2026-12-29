@@ -20,10 +20,13 @@ export function register(ipc: IpcMain): void {
   on(ipc, CH.lotsList, null, () =>
     getDb().prepare(
       `SELECT l.id, l.item_id, l.stamp, l.remaining_wt_ug, l.received_wt_ug, l.purchase_date,
-              i.name AS item_name, i.sku AS item_sku, i.category AS category, pa.name AS supplier_name, b.bill_no AS bill_no
+              i.name AS item_name, i.sku AS item_sku, i.category AS category,
+              COALESCE(pa.name, k.name || ' (karigar)') AS supplier_name, COALESCE(b.bill_no, kr.slip_no) AS bill_no
        FROM stock_lots l JOIN items i ON i.id = l.item_id
        LEFT JOIN purchase_bills b ON b.id = l.purchase_bill_id
        LEFT JOIN parties pa ON pa.id = b.party_id
+       LEFT JOIN karigar_receipts kr ON kr.id = l.karigar_receipt_id
+       LEFT JOIN karigars k ON k.id = kr.karigar_id
        WHERE l.remaining_wt_ug > 0 ORDER BY l.id DESC`,
     ).all().map((r) => camelize<OpenLot>(r)),
   );

@@ -19,7 +19,7 @@ const SHOW: { key: keyof InvoiceDesign['show']; label: string }[] = [
   { key: 'taxColumns', label: 'Taxable and tax columns' },
   { key: 'buyerGstin', label: 'Buyer GSTIN' },
   { key: 'buyerAddress', label: 'Buyer address' },
-  { key: 'oldGold', label: 'Old-gold details' },
+  { key: 'oldGold', label: 'Old gold / silver details' },
   { key: 'watermark', label: 'Watermark behind the bill' },
   { key: 'signature', label: 'Signature line' },
 ];

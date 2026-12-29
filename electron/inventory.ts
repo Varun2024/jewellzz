@@ -211,7 +211,8 @@ export function auditReconcile(db: Database.Database, input: AuditReconcileInput
   const where = scope.kind === 'item' ? 'AND p.item_id = ?' : scope.kind === 'category' ? 'AND i.category = ?' : '';
   const args = scope.kind === 'item' ? [scope.itemId] : scope.kind === 'category' ? [scope.category] : [];
   const expected = db.prepare(
-    `SELECT p.* FROM pieces p JOIN items i ON i.id = p.item_id WHERE p.status = 'in_stock' AND p.active = 1 ${where} ORDER BY p.id`,
+    // a piece out on approval is still stock but is not on the shelf, so a count does not expect it
+    `SELECT p.* FROM pieces p JOIN items i ON i.id = p.item_id WHERE p.status = 'in_stock' AND p.active = 1 AND p.approval_id IS NULL ${where} ORDER BY p.id`,
   ).all(...args).map((r) => camelize<Piece>(r));
   const seen = new Set(input.seenTagCodes);
   const expectedTags = new Set(expected.map((p) => p.tagCode));

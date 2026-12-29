@@ -2,62 +2,43 @@ import type { IpcMain } from 'electron';
 import { z } from 'zod';
 import { getDb } from '../db';
 import {
-  createApproval, resolveApproval,
+  createApproval, returnApproval, listApprovals,
   createRepair, updateRepairStatus, deliverRepair,
-  createOrder, receiveOrderAdvance, updateOrderStatus,
+  createOrder, updateOrder, listOrders, addOrderPhoto, removeOrderPhoto, receiveOrderAdvance, updateOrderStatus,
 } from '../pipelines';
 import {
   CH,
-  ApprovalInput, ApprovalResolve,
+  ApprovalInput, ApprovalReturn,
   RepairInput, RepairDeliver, RepairStatusUpdate,
   OrderInput, OrderAdvance, OrderStatusUpdate,
 } from '../../shared/ipc';
-import { on, audit } from './_shared';
+import { on } from './_shared';
+import { currentActor } from '../auth';
+import { dialog } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { photosDir } from '../photos';
+import { MAX_ORDER_PHOTOS } from '../../shared/pipelines';
+
+const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 
 export function register(ipc: IpcMain): void {
+  // every mutation below writes its own audit_log row inside its transaction
   // ── approval
-  on(ipc, CH.approvalCreate, ApprovalInput, (p) => {
-    const r = createApproval(getDb(), p);
-    audit('approval', r.id, 'create', null, r);
-    return r;
-  });
-  on(ipc, CH.approvalResolve, ApprovalResolve, (p) => {
-    const r = resolveApproval(getDb(), p);
-    audit('approval', p.id, `resolve:${p.status}`, null, r);
-    return r;
-  });
-  on(ipc, CH.approvalsList, z.object({ status: z.string().optional() }).default({}), ({ status }) => {
-    const db = getDb();
-    const where = status ? 'WHERE a.status = ?' : '';
-    const args = status ? [status] : [];
-    return db.prepare(
-      `SELECT a.id, a.slip_no as slipNo, a.ts, a.party_id as partyId, p.name as partyName,
-              a.promised_return_date as promisedReturnDate, a.status, a.notes,
-              a.resolved_at as resolvedAt, a.resolved_sale_id as resolvedSaleId,
-              (SELECT COUNT(*) FROM approval_items WHERE approval_id = a.id) as itemCount,
-              (SELECT SUM(qty) FROM approval_items WHERE approval_id = a.id) as totalQty,
-              (SELECT SUM(weight_ug) FROM approval_items WHERE approval_id = a.id) as totalUg
-       FROM approvals a JOIN parties p ON p.id = a.party_id
-       ${where}
-       ORDER BY a.ts DESC LIMIT 200`,
-    ).all(...args);
-  });
+  on(ipc, CH.approvalCreate, ApprovalInput, (p) => createApproval(getDb(), p, currentActor()));
+  on(ipc, CH.approvalReturn, ApprovalReturn, (p) => returnApproval(getDb(), p, currentActor()));
+  on(ipc, CH.approvalsList, z.object({ openOnly: z.boolean().default(true) }).default({}), ({ openOnly }) => listApprovals(getDb(), openOnly));
 
   // ── repair
   on(ipc, CH.repairCreate, RepairInput, (p) => {
-    const r = createRepair(getDb(), p);
-    audit('repair', r.id, 'create', null, r);
-    return r;
+    return createRepair(getDb(), p, currentActor());
   });
   on(ipc, CH.repairStatus, RepairStatusUpdate, (p) => {
-    const r = updateRepairStatus(getDb(), p);
-    audit('repair', p.id, `status:${p.status}`, null, r);
-    return r;
+    return updateRepairStatus(getDb(), p, currentActor());
   });
   on(ipc, CH.repairDeliver, RepairDeliver, (p) => {
-    const r = deliverRepair(getDb(), p);
-    audit('repair', p.id, 'deliver', null, r);
-    return r;
+    return deliverRepair(getDb(), p, currentActor());
   });
   on(ipc, CH.repairsList, z.object({ status: z.string().optional() }).default({}), ({ status }) => {
     const db = getDb();
@@ -83,35 +64,44 @@ export function register(ipc: IpcMain): void {
 
   // ── order
   on(ipc, CH.orderCreate, OrderInput, (p) => {
-    const r = createOrder(getDb(), p);
-    audit('order', r.id, 'create', null, r);
-    return r;
+    return createOrder(getDb(), p, currentActor());
   });
   on(ipc, CH.orderAdvance, OrderAdvance, (p) => {
-    const r = receiveOrderAdvance(getDb(), p);
-    audit('order', p.id, 'advance', null, r);
-    return r;
+    return receiveOrderAdvance(getDb(), p, currentActor());
   });
   on(ipc, CH.orderStatus, OrderStatusUpdate, (p) => {
-    const r = updateOrderStatus(getDb(), p);
-    audit('order', p.id, `status:${p.status}`, null, r);
-    return r;
+    return updateOrderStatus(getDb(), p, currentActor());
   });
-  on(ipc, CH.ordersList, z.object({ status: z.string().optional() }).default({}), ({ status }) => {
-    const db = getDb();
-    const where = status ? 'WHERE o.status = ?' : '';
-    const args = status ? [status] : [];
-    return db.prepare(
-      `SELECT o.id, o.slip_no as slipNo, o.ts, o.party_id as partyId, p.name as partyName,
-              o.spec, o.estimated_paise as estimatedPaise, o.advance_paise as advancePaise,
-              o.karigar_id as karigarId, k.name as karigarName,
-              o.promised_date as promisedDate, o.status, o.delivered_at as deliveredAt,
-              o.resolved_sale_id as resolvedSaleId, o.notes
-       FROM orders o
-       JOIN parties p ON p.id = o.party_id
-       LEFT JOIN karigars k ON k.id = o.karigar_id
-       ${where}
-       ORDER BY o.ts DESC LIMIT 200`,
-    ).all(...args);
+  on(ipc, CH.ordersList, null, () => listOrders(getDb()));
+  on(ipc, CH.orderUpdate, OrderInput.extend({ id: z.number().int().positive() }), ({ id, ...rest }) => updateOrder(getDb(), id, rest, currentActor()));
+
+  // Reference pictures. The file picker copies each chosen image into the photos folder under a
+  // new name and returns those names; they are linked to an order when it is saved (or straight
+  // away with orderId). ponytail: a picture picked for an order that is then never saved stays in
+  // the folder unlinked — sweep them if the folder ever grows.
+  on(ipc, CH.orderPhotosPick, z.object({ orderId: z.number().int().positive().optional() }).default({}), async ({ orderId }) => {
+    const res = await dialog.showOpenDialog({
+      title: 'Choose reference pictures', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }],
+    });
+    if (res.canceled) return { files: [] as string[] };
+    const files: string[] = [];
+    for (const src of res.filePaths.slice(0, MAX_ORDER_PHOTOS)) {
+      if (fs.statSync(src).size > MAX_PHOTO_BYTES) throw new Error(`${path.basename(src)} is larger than 8 MB`);
+      const name = `order-${randomUUID()}${path.extname(src).toLowerCase() || '.jpg'}`;
+      fs.copyFileSync(src, path.join(photosDir(), name));
+      files.push(name);
+    }
+    if (orderId !== undefined) {
+      const db = getDb();
+      db.transaction(() => { for (const f of files) addOrderPhoto(db, orderId, f); })();
+    }
+    return { files };
   });
+  on(ipc, CH.orderPhotoDelete, z.object({ id: z.number().int().positive() }), ({ id }) => {
+    const file = removeOrderPhoto(getDb(), id);
+    if (file) { try { fs.unlinkSync(path.join(photosDir(), path.basename(file))); } catch { /* already gone */ } }
+    return { ok: file !== null };
+  });
+
 }

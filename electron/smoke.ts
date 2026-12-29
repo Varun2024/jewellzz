@@ -5,8 +5,8 @@ import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, a
 import { catalogGrid } from './photos';
 import { tagCode } from './tagcode';
 import { computeAgeing } from './ageing';
-import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
-import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';
+import { postKarigarIssue, postKarigarReceipt, payKarigar, listKarigarBalances } from './karigar';
+import { createApproval, returnApproval, listApprovals, createRepair, updateRepairStatus, deliverRepair, createOrder, updateOrder, listOrders, receiveOrderAdvance, updateOrderStatus } from './pipelines';
 import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refining';
 import { runBackupNow } from './backup';
 import { daySummary, closeDay } from './dayclose';
@@ -354,15 +354,18 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     return `id=${karigarId}`;
   });
 
-  await step('karigar: issue 20g gold-22k', () => {
-    const r = postKarigarIssue(db, {
-      karigarId,
-      purpose: 'smoke test',
-      notes: '',
-      lines: [{ category: 'gold', stamp: '22k', weightUg: 20_000_000, note: '' }],
-    });
+  let karigarLotId = 0;
+  await step('karigar: issue 20g gold-22k out of an untagged lot', () => {
+    karigarLotId = Number(db.prepare(
+      `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise) VALUES (?, '22k', 30000000, 30000000, unixepoch(), 0)`).run(items.gold).lastInsertRowid);
+    let threw = false;
+    try { postKarigarIssue(db, { karigarId, lines: [{ lotId: karigarLotId, weightUg: 31_000_000 }] }, 'smoke'); } catch { threw = true; }
+    if (!threw) throw new Error('issuing more than the lot holds should be refused');
+    const r = postKarigarIssue(db, { karigarId, purpose: 'smoke test', lines: [{ lotId: karigarLotId, weightUg: 20_000_000 }] }, 'smoke');
     issueId = r.id;
-    return `${r.slipNo}`;
+    const left = (db.prepare('SELECT remaining_wt_ug n FROM stock_lots WHERE id = ?').get(karigarLotId) as any).n;
+    if (left !== 10_000_000) throw new Error(`lot left ${left}, expected 10_000_000`);
+    return `${r.slipNo}, lot 30 g → 10 g`;
   });
 
   await step('karigar ledger: karigar owes 20g gold-22k', () => {
@@ -387,14 +390,15 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       relatedIssueId: issueId,
       labourPaise: 500000,
       notes: '',
-      lines: [{
-        itemId: null,
-        category: 'gold', stamp: '22k',
-        qty: 0, weightUg: 19_000_000, wastageUg: 1_000_000, note: '',
-      }],
-    });
+      lines: [{ itemId: items.gold, stamp: '22k', weightUg: 19_000_000, wastageUg: 1_000_000 }],
+    }, 'smoke');
     receiptId = r.id;
-    return `${r.slipNo}`;
+    // the finished work is a new untagged lot of the design, sourced from this receipt
+    const lot = db.prepare('SELECT remaining_wt_ug w, karigar_receipt_id k FROM stock_lots WHERE id = ?').get(r.lotIds[0]) as any;
+    if (lot.w !== 19_000_000 || lot.k !== r.id) throw new Error(`finished lot ${JSON.stringify(lot)}`);
+    const bal = listKarigarBalances(db).find((k) => k.id === karigarId)!;
+    if (bal.goldFineUg !== 0) throw new Error(`karigar fine gold ${bal.goldFineUg}, expected 0`);
+    return `${r.slipNo} → lot #${r.lotIds[0]}`;
   });
 
   await step('karigar ledger: metal debt now zero (received+wastage=issued)', () => {
@@ -421,8 +425,10 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     return `in=${row.inUg}µg`;
   });
 
-  await step('karigar: pay labour ₹5000, cash balance zero', () => {
-    payKarigar(db, { karigarId, amountPaise: 500000, note: 'smoke pay' });
+  await step('karigar: pay labour ₹5000 (₹3,000 cash + ₹2,000 bank), cash balance zero', () => {
+    payKarigar(db, { karigarId, cashPaise: 300000, bankPaise: 200000, note: 'smoke pay' }, 'smoke');
+    const bank = (db.prepare(`SELECT COALESCE(SUM(credit_paise),0) n FROM bank_ledger WHERE ref_type = 'karigar_pay' AND ref_id = ?`).get(karigarId) as any).n;
+    if (bank !== 200000) throw new Error(`bank out ${bank}, expected 200000`);
     const row = db.prepare(
       `SELECT SUM(debit)-SUM(credit) AS bal FROM karigar_ledger WHERE karigar_id=? AND kind='cash'`,
     ).get(karigarId) as any;
@@ -430,51 +436,43 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     return 'settled';
   });
 
-  await step('cash ledger: karigar_pay recorded ₹5000 out', () => {
+  await step('cash ledger: karigar_pay recorded ₹3000 out', () => {
     const row = db.prepare(
       `SELECT SUM(credit_paise) AS out FROM cash_ledger WHERE ref_type='karigar_pay'`,
     ).get() as any;
-    if ((row.out ?? 0) < 500000) throw new Error(`out=${row.out} expected >=500000`);
+    if ((row.out ?? 0) < 300000) throw new Error(`out=${row.out} expected >=300000`);
     return `out=${row.out}`;
   });
 
   // ── approval / repair / order pipelines
   let approvalId = 0, repairId = 0, orderId = 0;
 
-  await step('approval: create with 1 gold item then return (stock restored)', () => {
-    // baseline stock
-    const before = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
-    const r = createApproval(db, {
-      partyId: customerId,
-      promisedReturnDate: '2026-10-15',
-      notes: 'smoke approval',
-      lines: [{ itemId: items.gold, category: 'gold', stamp: '22k', qty: 1, weightUg: 5_000_000, note: '' }],
-    });
+  await step('approval: tagged pieces go out, one comes back, one is billed; the slip closes as sold', () => {
+    // two pieces carved from the lot the karigar issue left behind
+    const d = { itemId: items.gold, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: 2_000_000, lessWtUg: 0, netWtUg: 2_000_000, panniWtUg: 0,
+      labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0, wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0 };
+    const [p1, p2] = convertLot(db, { lotId: karigarLotId, pieces: [d, d] }).pieceIds;
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const onHand = stockBalance(db, items.gold).pieceCount;
+    const r = createApproval(db, { partyId: customerId, pieceIds: [p1, p2], promisedReturnDate: '2026-10-15', notes: 'smoke approval' }, 'smoke');
     approvalId = r.id;
-    const mid = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
-    if (mid.stock_qty !== before.stock_qty - 1 || mid.stock_wt_ug !== before.stock_wt_ug - 5_000_000) {
-      throw new Error(`stock not decremented: before ${JSON.stringify(before)} mid ${JSON.stringify(mid)}`);
-    }
-    resolveApproval(db, { id: r.id, status: 'returned' });
-    const after = db.prepare('SELECT stock_qty, stock_wt_ug FROM items WHERE id = ?').get(items.gold) as any;
-    if (after.stock_qty !== before.stock_qty || after.stock_wt_ug !== before.stock_wt_ug) {
-      throw new Error(`stock not restored: before ${JSON.stringify(before)} after ${JSON.stringify(after)}`);
-    }
-    return `${r.slipNo} returned, stock restored`;
-  });
-
-  await step('approval: create + resolve as sold (stock stays out)', () => {
-    const before = db.prepare('SELECT stock_qty FROM items WHERE id = ?').get(items.gold) as any;
-    const r = createApproval(db, {
-      partyId: customerId,
-      promisedReturnDate: '',
-      notes: '',
-      lines: [{ itemId: items.gold, category: 'gold', stamp: '22k', qty: 1, weightUg: 5_000_000, note: '' }],
-    });
-    resolveApproval(db, { id: r.id, status: 'sold' });
-    const after = db.prepare('SELECT stock_qty FROM items WHERE id = ?').get(items.gold) as any;
-    if (after.stock_qty !== before.stock_qty - 1) throw new Error('sold approval should leave stock decremented');
-    return `${r.slipNo} sold`;
+    chk("still the shop's stock while out", stockBalance(db, items.gold).pieceCount, onHand);
+    const tags = (db.prepare('SELECT tag_code t FROM pieces WHERE id IN (?, ?)').all(p1, p2) as any[]).map((x) => x.t);
+    const rec = auditReconcile(db, { scope: { kind: 'item', itemId: items.gold }, seenTagCodes: [] });
+    chk('a count does not expect pieces that are out', rec.missing.filter((m) => tags.includes(m.tagCode)).length, 0);
+    let threw = false; try { createApproval(db, { partyId: customerId, pieceIds: [p1] }, 'smoke'); } catch { threw = true; }
+    chk('a piece cannot be out twice', threw, true);
+    chk('one back: slip stays open', returnApproval(db, { id: r.id, pieceIds: [p1] }, 'smoke').status, 'open');
+    chk('returned piece is on the shelf again', (db.prepare('SELECT approval_id a FROM pieces WHERE id = ?').get(p1) as any).a, null);
+    // the customer keeps the other one: billing it closes the slip
+    const sale = postSale(db, { partyId: customerId, notes: 'smoke approval sale', discountPaise: 0, roundOffPaise: 0, payments: [],
+      lines: [{ itemId: items.gold, description: 'approval ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+        qty: 1, weightUg: 2_000_000, ratePaise: 600_000, makingMode: 'pct' as const, makingValue: 0, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300, pieceId: p2 }] });
+    const slip = listApprovals(db, false).find((x) => x.id === r.id)!;
+    chk('slip closed as sold', slip.status, 'sold');
+    chk('piece states', slip.pieces.map((x) => x.state).sort().join(','), 'returned,sold');
+    chk('sale recorded on the slip', (db.prepare('SELECT resolved_sale_id s FROM approvals WHERE id = ?').get(r.id) as any).s, sale.id);
+    return `${r.slipNo}: one returned, one billed on ${sale.billNo}`;
   });
 
   await step('repair: create → in_progress → ready → deliver with cash', () => {
@@ -509,14 +507,19 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
   await step('order: create → advance ₹5000 → start → ready → delivered', () => {
     const r = createOrder(db, {
       partyId: customerId,
-      spec: 'smoke test 22k ring 8g',
+      title: 'Smoke ring', spec: 'smoke test 22k ring 8g',
+      metalCategory: 'gold', metalStamp: '22k', targetWtUg: 8_000_000, stones: '0.25 ct diamond', stoneWtUg: 50_000, stoneSource: 'customer', size: '14',
       estimatedPaise: 5000000,   // ₹50,000
-      karigarId: null,
       promisedDate: '2026-10-20',
-      notes: '',
-    });
+    }, 'smoke');
+    updateOrder(db, r.id, { partyId: customerId, title: 'Smoke ring, wider band', metalCategory: 'gold', metalStamp: '22k', targetWtUg: 9_000_000, estimatedPaise: 5500000 }, 'smoke');
+    const row = listOrders(db).find((o) => o.id === r.id)!;
+    if (row.title !== 'Smoke ring, wider band' || row.targetWtUg !== 9_000_000 || row.estimatedPaise !== 5500000) throw new Error(`order edit not saved: ${JSON.stringify(row)}`);
+    let swapped = false;
+    try { updateOrder(db, r.id, { partyId: supplierId, title: 'x' }, 'smoke'); } catch { swapped = true; }
+    if (!swapped) throw new Error('changing the customer of an order should be refused');
     orderId = r.id;
-    const a = receiveOrderAdvance(db, { id: r.id, amountPaise: 500000 });
+    const a = receiveOrderAdvance(db, { id: r.id, cashPaise: 300000, bankPaise: 200000 }, 'smoke');
     if (a.advanceTotalPaise !== 500000) throw new Error(`advance ${a.advanceTotalPaise} expected 500000`);
     updateOrderStatus(db, { id: r.id, status: 'in_progress' });
     updateOrderStatus(db, { id: r.id, status: 'ready' });
@@ -528,7 +531,9 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     const cash = db.prepare(
       `SELECT SUM(debit_paise) AS inP FROM cash_ledger WHERE ref_type='order_advance' AND ref_id=?`,
     ).get(orderId) as any;
-    if (cash.inP !== 500000) throw new Error(`cash in ${cash.inP}, expected 500000`);
+    if (cash.inP !== 300000) throw new Error(`cash in ${cash.inP}, expected 300000`);
+    const bank = db.prepare(`SELECT SUM(debit_paise) AS inP FROM bank_ledger WHERE ref_type='order_advance' AND ref_id=?`).get(orderId) as any;
+    if (bank.inP !== 200000) throw new Error(`bank in ${bank.inP}, expected 200000`);
     const pl = db.prepare(
       `SELECT SUM(credit) AS c FROM party_ledger WHERE ref_type='order_advance' AND ref_id=?`,
     ).get(orderId) as any;
@@ -2321,25 +2326,80 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     }
   });
 
+  await step('sale of loose weight: the line draws from a lot, cannot exceed it, and a cancel puts it back', () => {
+    const itemId = mk(`SM-LS-${run}`, `Smoke Loose Sale ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, state_code, opening_cash, opening_metal_ug) VALUES (?, 'customer', '27', 0, 0) RETURNING id`)
+      .get(`Smoke Loose Sale ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const lotId = Number(db.prepare(
+      `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise) VALUES (?, '22k', 10000000, 10000000, unixepoch(), 0)`).run(itemId).lastInsertRowid);
+    const left = () => (db.prepare('SELECT remaining_wt_ug n FROM stock_lots WHERE id = ?').get(lotId) as any).n;
+    const sell = (ug: number) => postSale(db, { partyId: pid, notes: '', discountPaise: 0, roundOffPaise: 0, payments: [],
+      lines: [{ itemId, description: 'loose chain', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+        qty: 0, weightUg: ug, ratePaise: 600_000, makingMode: 'pct' as const, makingValue: 0, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300, lotId }] });
+    const saleIds: number[] = [];
+    try {
+      let threw = false; try { sell(11_000_000); } catch { threw = true; }
+      chk('selling more than the lot holds refused', threw, true); chk('refused sale left the lot alone', left(), 10_000_000);
+      const s = sell(4_000_000); saleIds.push(s.id);
+      chk('lot down by the weight sold', left(), 6_000_000);
+      chk('stock on hand follows', stockBalance(db, itemId).bulkUg, 6_000_000);
+      cancelSale(db, { id: s.id, reason: 'smoke loose cancel' }, 'smoke');
+      chk('cancel puts the weight back', left(), 10_000_000);
+      return '4 g sold loose from a 10 g lot, then cancelled back';
+    } finally {
+      for (const id of saleIds) {
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'sale' AND entity_id = ?`).run(id);
+        db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(id);
+      }
+      for (const t of ['party_ledger', 'metal_ledger', 'cash_ledger']) {
+        db.prepare(`UPDATE ${t} SET reverses_id = NULL WHERE party_id = ?`).run(pid);
+        db.prepare(`DELETE FROM ${t} WHERE party_id = ?`).run(pid);
+      }
+      db.prepare('DELETE FROM sales WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
   await step('cleanup: remove smoke test rows', () => {
     const parties = [customerId, interCustomerId, supplierId].filter(Boolean);
     const itemIds = Object.values(items).filter(Boolean);
     const karigars = [karigarId].filter(Boolean);
     db.transaction(() => {
+      // approvals point at pieces and sales, so they are cleared first
+      db.prepare(`UPDATE pieces SET approval_id = NULL WHERE approval_id IN (SELECT id FROM approvals WHERE party_id IN (${parties.join(',')}))`).run();
+      db.prepare(`DELETE FROM approval_items WHERE approval_id IN (SELECT id FROM approvals WHERE party_id IN (${parties.join(',')}))`).run();
+      db.prepare(`DELETE FROM approvals WHERE party_id IN (${parties.join(',')})`).run();
       db.prepare(`DELETE FROM sale_payments WHERE sale_id IN (SELECT id FROM sales WHERE party_id IN (${parties.join(',')}))`).run();
       db.prepare(`DELETE FROM sale_items WHERE sale_id IN (SELECT id FROM sales WHERE party_id IN (${parties.join(',')}))`).run();
       db.prepare(`DELETE FROM sales WHERE party_id IN (${parties.join(',')})`).run();
       db.prepare(`DELETE FROM purchase_items WHERE purchase_id IN (SELECT id FROM purchases WHERE party_id IN (${parties.join(',')}))`).run();
       db.prepare(`DELETE FROM purchases WHERE party_id IN (${parties.join(',')})`).run();
-      db.prepare(`DELETE FROM cash_ledger WHERE party_id IN (${parties.join(',')}) OR ref_type IN ('karigar_pay','repair','order_advance','refining_charges')`).run();
-      db.prepare(`DELETE FROM metal_ledger WHERE party_id IN (${parties.join(',')}) OR ref_type IN ('karigar_issue','karigar_receipt','refining_send','refining_receive','refining_cancel')`).run();
+      // workshop rows are removed for the smoke karigar only — a real shop's karigar entries stay
+      const kIds = karigars.length ? karigars.join(',') : '0';
+      for (const t of ['cash_ledger', 'bank_ledger']) {
+        db.prepare(`DELETE FROM ${t} WHERE party_id IN (${parties.join(',')}) OR (ref_type = 'karigar_pay' AND ref_id IN (${kIds}))${t === 'cash_ledger' ? " OR ref_type = 'refining_charges'" : ''}`).run();
+      }
+      db.prepare(
+        `DELETE FROM metal_ledger WHERE party_id IN (${parties.join(',')}) OR ref_type IN ('refining_send','refining_receive','refining_cancel')
+            OR (ref_type = 'karigar_issue' AND ref_id IN (SELECT id FROM karigar_issues WHERE karigar_id IN (${kIds})))
+            OR (ref_type = 'karigar_receipt' AND ref_id IN (SELECT id FROM karigar_receipts WHERE karigar_id IN (${kIds})))`).run();
       db.prepare(`DELETE FROM party_ledger WHERE party_id IN (${parties.join(',')})`).run();
-      db.prepare(`DELETE FROM approval_items WHERE approval_id IN (SELECT id FROM approvals WHERE party_id IN (${parties.join(',')}))`).run();
-      db.prepare(`DELETE FROM approvals WHERE party_id IN (${parties.join(',')})`).run();
       db.prepare(`DELETE FROM repairs WHERE party_id IN (${parties.join(',')})`).run();
       db.prepare(`DELETE FROM orders WHERE party_id IN (${parties.join(',')})`).run();
       db.prepare(`DELETE FROM refining_lots WHERE refiner_party_id IN (${parties.join(',')})`).run();
       db.prepare(`DELETE FROM stock_adjustments WHERE item_id IN (${itemIds.join(',')})`).run();
+      // stock the workshop and approval steps created for the smoke designs (lots point at karigar receipts, so they go first)
+      db.prepare(`DELETE FROM approval_items WHERE item_id IN (${itemIds.join(',')})`).run();
+      db.prepare(`DELETE FROM stock_ledger WHERE item_id IN (${itemIds.join(',')})`).run();
+      db.prepare(`DELETE FROM pieces WHERE item_id IN (${itemIds.join(',')})`).run();
+      db.prepare(`DELETE FROM karigar_receipt_items WHERE item_id IN (${itemIds.join(',')})`).run();
+      db.prepare(`DELETE FROM karigar_issue_items WHERE lot_id IN (SELECT id FROM stock_lots WHERE item_id IN (${itemIds.join(',')}))`).run();
+      db.prepare(`DELETE FROM stock_lots WHERE item_id IN (${itemIds.join(',')})`).run();
+      db.prepare(`DELETE FROM audit_log WHERE actor = 'smoke' AND entity IN ('karigar', 'karigar_issue', 'karigar_receipt', 'approval', 'repair', 'order')`).run();
       if (karigars.length) {
         db.prepare(`DELETE FROM karigar_ledger WHERE karigar_id IN (${karigars.join(',')})`).run();
         db.prepare(`DELETE FROM karigar_receipt_items WHERE receipt_id IN (SELECT id FROM karigar_receipts WHERE karigar_id IN (${karigars.join(',')}))`).run();

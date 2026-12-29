@@ -1,258 +1,213 @@
-/* Repairs — customer brings item for work. Ported to v2 primitives. */
+/* Repairs — a customer's own piece taken in to be mended. It is never shop stock; the slip tracks
+ * the job, what it will cost, and the money taken when it is handed back. */
 
 import { useState } from 'react';
-import { Plus } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { gramsToUg, rupeesToPaise } from '@/lib/format';
-import type { Party, Karigar } from '@shared/ipc';
-import { StatusChip, fmtDate } from './shared';
-import {
-  Sheet, Button, Field, Rupee, Progress, Empty,
-} from '@/components/ui';
-import { useHotkey } from '@/lib/useHotkey';
+import { fmtGrams, gramsToUg } from '@/lib/format';
+import type { RepairInput, RepairDeliver } from '@shared/ipc';
+import { Sheet, Button, Field, Rupee, Progress, Empty, Modal, InlineAlert, toast } from '@/components/ui';
+import { StatusChip, Steps, Fact, dueText, fmtDate, rupeesIn } from './shared';
+import { CustomerPick, KarigarPick } from './JobParty';
 
-const CAT = ['gold', 'silver', 'stone', 'artificial'] as const;
+interface RepairRow {
+  id: number; slipNo: string; ts: number; partyName: string; description: string;
+  customerMaterialCategory: string | null; customerMaterialStamp: string | null; customerMaterialWeightUg: number;
+  karigarName: string | null; additionPaise: number; labourPaise: number; totalPaise: number; balancePaise: number;
+  paidCashPaise: number; paidBankPaise: number; promisedDate: string; status: string; notes: string;
+}
+const NEXT: Record<string, { to: 'in_progress' | 'ready'; label: string } | undefined> = {
+  received: { to: 'in_progress', label: 'Start work' },
+  in_progress: { to: 'ready', label: 'Mark ready' },
+};
+const STEPS = ['Taken in', 'Being repaired', 'Ready', 'Handed back'];
+const STEP_OF: Record<string, number> = { received: 0, in_progress: 1, ready: 2, delivered: 3 };
 
 export function RepairsTab() {
-  const list = useAsync<any[]>(() => invoke(CH.repairsList, {}));
-  const parties = useAsync<Party[]>(() => invoke(CH.partiesList));
-  const karigars = useAsync<Karigar[]>(() => invoke(CH.karigarsList));
+  const [rev, setRev] = useState(0);
+  const [showDone, setShowDone] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [delivering, setDelivering] = useState<RepairRow | null>(null);
+  const list = useAsync<RepairRow[]>(() => invoke(CH.repairsList, {}), [rev]);
+  const move = useMutation<{ id: number; status: string }, unknown>((p) => invoke(CH.repairStatus, p));
+  const rows = (list.data ?? []).filter((r) => showDone || (r.status !== 'delivered' && r.status !== 'cancelled'));
+  const changed = () => setRev((n) => n + 1);
 
-  const [showForm, setShowForm] = useState(false);
+  async function setStatus(r: RepairRow, status: string) {
+    if (status === 'cancelled' && !window.confirm(`Cancel repair ${r.slipNo}? The piece goes back to ${r.partyName} unrepaired.`)) return;
+    try { await move.run({ id: r.id, status }); changed(); } catch { /* surfaced via move.error */ }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+      {adding && <NewRepair onClose={() => setAdding(false)} onPosted={() => { setAdding(false); changed(); }} />}
+      {delivering && <DeliverRepair repair={delivering} onClose={() => setDelivering(null)} onPosted={() => { setDelivering(null); changed(); }} />}
+      {[list.error, move.error].filter(Boolean).map((m) => <InlineAlert key={m} message={m!} />)}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s3)', flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 'var(--t-lg)', fontWeight: 600 }}>{showDone ? 'All repairs' : 'Repairs in hand'} <span style={{ color: 'var(--text-mute)', fontWeight: 400 }}>({rows.length})</span></div>
+        <span style={{ flex: 1 }} />
+        <Button className="btn--sm" onClick={() => setShowDone((v) => !v)}>{showDone ? 'Hide finished' : 'Show finished too'}</Button>
+        <Button variant="primary" onClick={() => setAdding(true)}>＋ Take in a repair</Button>
+      </div>
+      {list.loading && !list.data ? <Progress />
+        : rows.length === 0 ? <Sheet><Empty mark="case" title="No repairs in hand" /></Sheet>
+        : (
+          <div className="job-list">
+            {rows.map((r) => {
+              const next = NEXT[r.status];
+              const open = r.status !== 'delivered' && r.status !== 'cancelled';
+              const due = dueText(r.promisedDate, open);
+              return (
+                <article key={r.id} className={`job-card${open ? '' : ' job-card--closed'}`} aria-label={`Repair ${r.slipNo}`}>
+                  <header className="job-card__head">
+                    <span className="job-card__slip">{r.slipNo}</span>
+                    <span className="job-card__who">{r.partyName}</span>
+                    <span className="job-card__sub">taken in {fmtDate(r.ts)}</span>
+                    {r.status === 'cancelled' ? <span style={{ marginLeft: 'auto' }}><StatusChip status="cancelled" /></span>
+                      : <Steps steps={STEPS} current={STEP_OF[r.status] ?? 0} />}
+                  </header>
+                  <div className="job-card__body">
+                    <div className="job-card__main">
+                      <div className="job-card__title">{r.description}</div>
+                      <dl className="job-facts">
+                        <Fact label="Their piece">
+                          {r.customerMaterialWeightUg > 0
+                            ? <>{r.customerMaterialCategory ?? 'piece'} {r.customerMaterialStamp ?? ''} · {fmtGrams(r.customerMaterialWeightUg, 3)}<small>weight when taken in</small></>
+                            : 'weight not recorded'}
+                        </Fact>
+                        <Fact label="Karigar">{r.karigarName ?? 'not given out yet'}</Fact>
+                        <Fact label="Promised for" warn={!!due?.late}>{due ? due.text : 'no date'}</Fact>
+                        <Fact label="Charge" num><Rupee paise={r.totalPaise} /></Fact>
+                        {r.status === 'delivered' && (
+                          <Fact label={r.balancePaise > 0 ? 'Still owed' : 'Paid'} num warn={r.balancePaise > 0}>
+                            <Rupee paise={r.balancePaise > 0 ? r.balancePaise : r.paidCashPaise + r.paidBankPaise} />
+                          </Fact>
+                        )}
+                      </dl>
+                      {r.notes && <div className="job-card__spec">Note: {r.notes}</div>}
+                    </div>
+                  </div>
+                  {open && (
+                    <footer className="job-card__foot">
+                      {next && <Button variant="primary" disabled={move.loading} onClick={() => void setStatus(r, next.to)}>{next.label}</Button>}
+                      <Button variant={next ? 'secondary' : 'primary'} onClick={() => setDelivering(r)}>Hand back and take payment</Button>
+                      <span className="spacer" />
+                      <Button className="btn--danger" disabled={move.loading} onClick={() => void setStatus(r, 'cancelled')}>Cancel repair</Button>
+                    </footer>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+    </div>
+  );
+}
+
+function NewRepair({ onClose, onPosted }: { onClose: () => void; onPosted: () => void }) {
   const [partyId, setPartyId] = useState<number | null>(null);
   const [description, setDescription] = useState('');
-  const [material, setMaterial] = useState({ cat: '' as string, stamp: '', weightG: 0 });
-  const [karigarId, setKarigarId] = useState<number | null>(null);
-  const [addition, setAddition] = useState(0);
-  const [labour, setLabour] = useState(0);
-  const [promised, setPromised] = useState('');
+  const [category, setCategory] = useState('gold');
+  const [stamp, setStamp] = useState('');
+  const [weight, setWeight] = useState('');
+  const [karigar, setKarigar] = useState('');
+  const [addition, setAddition] = useState('');
+  const [labour, setLabour] = useState('');
+  const [date, setDate] = useState('');
   const [notes, setNotes] = useState('');
-  const [err, setErr] = useState('');
+  const post = useMutation<RepairInput, { slipNo: string }>((p) => invoke(CH.repairCreate, p));
+  const w = Number(weight);
+  const weightUg = weight.trim() === '' ? 0 : Number.isFinite(w) && w >= 0 ? gramsToUg(w) : null;
+  const add = rupeesIn(addition); const lab = rupeesIn(labour);
+  const problem = !partyId ? 'Pick the customer.' : description.trim() === '' ? 'Say what needs doing.' : weightUg === null || add === null || lab === null ? 'Check the numbers.' : null;
 
-  const [deliverRow, setDeliverRow] = useState<any | null>(null);
-  const [payCash, setPayCash] = useState(0);
-  const [payBank, setPayBank] = useState(0);
-
-  const post = useMutation<any, any>((p) => invoke(CH.repairCreate, p));
-  const statusMut = useMutation<any, any>((p) => invoke(CH.repairStatus, p));
-  const deliverMut = useMutation<any, any>((p) => invoke(CH.repairDeliver, p));
-
-  async function submit() {
-    setErr(''); post.clearError();
-    if (!partyId)              return setErr('pick a party');
-    if (!description.trim())   return setErr('description required');
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); e.stopPropagation();
+    if (problem || !partyId || weightUg === null || add === null || lab === null) return;
     try {
-      await post.run({
-        partyId, description,
-        customerMaterialCategory: material.cat || null,
-        customerMaterialStamp: material.stamp || null,
-        customerMaterialWeightUg: gramsToUg(material.weightG),
-        karigarId,
-        additionPaise: rupeesToPaise(addition),
-        labourPaise: rupeesToPaise(labour),
-        promisedDate: promised, notes,
+      const r = await post.run({
+        partyId, description: description.trim(), customerMaterialCategory: weightUg > 0 ? category as 'gold' | 'silver' | 'stone' | 'artificial' : null,
+        customerMaterialStamp: stamp.trim() || null, customerMaterialWeightUg: weightUg, karigarId: karigar ? Number(karigar) : null,
+        additionPaise: add, labourPaise: lab, promisedDate: date, notes: notes.trim(),
       });
-      setShowForm(false); setPartyId(null); setDescription(''); setMaterial({ cat: '', stamp: '', weightG: 0 });
-      setKarigarId(null); setAddition(0); setLabour(0); setPromised(''); setNotes('');
-      await list.reload();
-    } catch { /* surfaced */ }
+      toast.success(`Repair ${r.slipNo} taken in`);
+      onPosted();
+    } catch { /* surfaced via post.error */ }
   }
-
-  async function moveStatus(id: number, status: string) {
-    try { await statusMut.run({ id, status }); await list.reload(); } catch { /* surfaced */ }
-  }
-
-  async function doDeliver() {
-    if (!deliverRow) return;
-    try {
-      await deliverMut.run({
-        id: deliverRow.id,
-        paidCashPaise: rupeesToPaise(payCash),
-        paidBankPaise: rupeesToPaise(payBank),
-      });
-      setDeliverRow(null); setPayCash(0); setPayBank(0);
-      await list.reload();
-    } catch { /* surfaced */ }
-  }
-
-  useHotkey('n', () => setShowForm(true), !showForm && !deliverRow);
-  useHotkey('Escape', () => { setShowForm(false); setDeliverRow(null); }, showForm || !!deliverRow);
-
-  if (list.error) return <InlineAlert message={list.error} onDismiss={() => list.reload()} />;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s4)' }}>
-      <div style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--s3)',
-        padding: 'var(--s3)',
-        background: 'var(--surface-hi)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-1)',
-      }}>
-        <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>
-          Customer's item comes in → assign karigar → mark ready → deliver &amp; charge. Shop stock is not affected.
+    <Modal title="Take in a repair" onClose={onClose} width={640}>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+        <CustomerPick value={partyId} onChange={setPartyId} />
+        <Field label="What needs doing" required maxLength={500} placeholder="e.g. chain clasp broken, re-solder" value={description} onChange={(e) => setDescription(e.target.value)} />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--s3)' }}>
+          <div className="field">
+            <label className="field__label" htmlFor="rp-cat">Their piece</label>
+            <select id="rp-cat" className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="gold">gold</option><option value="silver">silver</option><option value="stone">stone</option><option value="artificial">artificial</option>
+            </select>
+          </div>
+          <Field label="Stamp" maxLength={20} placeholder="e.g. 22k" value={stamp} onChange={(e) => setStamp(e.target.value)} />
+          <Field label="Weight taken in (g)" numeric inputMode="decimal" placeholder="0.000" value={weight} onChange={(e) => setWeight(e.target.value)} hint="weigh it in front of the customer" />
         </div>
-        {!showForm && (
-          <Button variant="primary" kbd="N" onClick={() => setShowForm(true)} leading={<Plus size={12} weight="bold" />}>
-            New repair
-          </Button>
-        )}
-      </div>
-
-      {showForm && (
-        <Sheet title="New repair slip">
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--s3)', marginBottom: 'var(--s3)' }}>
-            <div className="field">
-              <label className="field__label">Party</label>
-              <select className="input" value={partyId ?? ''} onChange={(e) => setPartyId(Number(e.target.value) || null)}>
-                <option value="">— pick —</option>
-                {(parties.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label className="field__label">Assign karigar (optional)</label>
-              <select className="input" value={karigarId ?? ''} onChange={(e) => setKarigarId(Number(e.target.value) || null)}>
-                <option value="">— none —</option>
-                {(karigars.data ?? []).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-              </select>
-            </div>
-            <Field label="Promised delivery" type="date" value={promised} onChange={(e) => setPromised(e.target.value)} />
-          </div>
-
-          <div style={{ marginBottom: 'var(--s3)' }}>
-            <Field
-              label="Description"
-              required
-              placeholder="e.g. 22k gold chain, clasp broken"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          <SectionLabel>Customer material (optional)</SectionLabel>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--s3)', marginBottom: 'var(--s3)' }}>
-            <div className="field">
-              <label className="field__label">Category</label>
-              <select className="input" value={material.cat} onChange={(e) => setMaterial({ ...material, cat: e.target.value })}>
-                <option value="">— none —</option>
-                {CAT.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-            <Field label="Stamp" value={material.stamp}
-                   onChange={(e) => setMaterial({ ...material, stamp: e.target.value })} />
-            <Field label="Weight (g)" numeric type="number" step="0.001" value={material.weightG}
-                   onChange={(e) => setMaterial({ ...material, weightG: Number(e.target.value) || 0 })} />
-          </div>
-
-          <SectionLabel>Charges</SectionLabel>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--s3)', marginBottom: 'var(--s3)' }}>
-            <Field label="Addition (₹)" numeric type="number" step="0.01" value={addition}
-                   onChange={(e) => setAddition(Number(e.target.value) || 0)} />
-            <Field label="Labour (₹)" numeric type="number" step="0.01" value={labour}
-                   onChange={(e) => setLabour(Number(e.target.value) || 0)} />
-            <Field label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </div>
-
-          <div style={{ display: 'flex', gap: 'var(--s2)', alignItems: 'center', flexWrap: 'wrap' }}>
-            <Button variant="primary" onClick={submit} disabled={post.loading}>
-              {post.loading ? 'Posting…' : 'Post repair'}
-            </Button>
-            <Button onClick={() => setShowForm(false)}>Cancel</Button>
-            {err && <InlineAlert message={err} onDismiss={() => setErr('')} />}
-            {post.error && <InlineAlert message={post.error} onDismiss={post.clearError} />}
-          </div>
-        </Sheet>
-      )}
-
-      {statusMut.error && <InlineAlert message={statusMut.error} onDismiss={statusMut.clearError} />}
-      {deliverMut.error && <InlineAlert message={deliverMut.error} onDismiss={deliverMut.clearError} />}
-
-      {deliverRow && (
-        <Sheet
-          title={`Deliver ${deliverRow.slipNo}`}
-          style={{ borderColor: 'var(--accent)' }}
-        >
-          <div style={{ fontSize: 'var(--t-sm)', marginBottom: 'var(--s3)' }}>
-            <div style={{ fontWeight: 500 }}>{deliverRow.description}</div>
-            <div style={{ color: 'var(--text-mute)' }}>
-              Total due · <Rupee paise={deliverRow.totalPaise} />
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s3)', marginBottom: 'var(--s3)' }}>
-            <Field label="Cash (₹)" numeric type="number" step="0.01" value={payCash}
-                   onChange={(e) => setPayCash(Number(e.target.value) || 0)} />
-            <Field label="Bank (₹)" numeric type="number" step="0.01" value={payBank}
-                   onChange={(e) => setPayBank(Number(e.target.value) || 0)} />
-          </div>
-          <div style={{ display: 'flex', gap: 'var(--s2)' }}>
-            <Button variant="primary" onClick={doDeliver} disabled={deliverMut.loading}>
-              {deliverMut.loading ? 'Delivering…' : 'Confirm delivery'}
-            </Button>
-            <Button onClick={() => setDeliverRow(null)}>Cancel</Button>
-          </div>
-        </Sheet>
-      )}
-
-      <Sheet title="Repairs" flush>
-        {list.loading ? <div style={{ padding: 12 }}><Progress /></div>
-          : (list.data?.length ?? 0) === 0 ? <Empty mark="bell" title="No repairs yet">Create one when a customer brings an item in for work.</Empty>
-          : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th style={{ width: 100 }}>Slip</th>
-                  <th style={{ width: 90 }}>Date</th>
-                  <th style={{ width: 140 }}>Party</th>
-                  <th>Description</th>
-                  <th style={{ width: 110 }}>Karigar</th>
-                  <th style={{ width: 100 }}>Promised</th>
-                  <th className="num" style={{ width: 130 }}>Total</th>
-                  <th style={{ width: 110 }}>Status</th>
-                  <th style={{ width: 90 }} />
-                </tr>
-              </thead>
-              <tbody>
-                {(list.data ?? []).map((r) => (
-                  <tr key={r.id}>
-                    <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-sm)' }}>{r.slipNo}</td>
-                    <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>{fmtDate(r.ts)}</td>
-                    <td>{r.partyName}</td>
-                    <td style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.description}</td>
-                    <td style={{ color: 'var(--text-mute)', fontSize: 'var(--t-sm)' }}>{r.karigarName ?? '—'}</td>
-                    <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>{r.promisedDate || '—'}</td>
-                    <td className="num"><Rupee paise={r.totalPaise} /></td>
-                    <td><StatusChip status={r.status} /></td>
-                    <td className="num">
-                      {r.status === 'received'    && <Button variant="link" onClick={() => moveStatus(r.id, 'in_progress')}>start</Button>}
-                      {r.status === 'in_progress' && <Button variant="link" onClick={() => moveStatus(r.id, 'ready')}>ready</Button>}
-                      {r.status === 'ready'       && <Button variant="link" onClick={() => { setDeliverRow(r); setPayCash(r.totalPaise / 100); setPayBank(0); }}>deliver</Button>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-      </Sheet>
-    </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--s3)' }}>
+          <Field label="Added metal / parts (₹)" numeric inputMode="decimal" placeholder="0" value={addition} onChange={(e) => setAddition(e.target.value)} />
+          <Field label="Labour (₹)" numeric inputMode="decimal" placeholder="0" value={labour} onChange={(e) => setLabour(e.target.value)} />
+          <Field label="Promised for" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 'var(--s3)' }}>
+          <KarigarPick value={karigar} onChange={setKarigar} />
+          <Field label="Note" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </div>
+        {post.error && <InlineAlert message={post.error} onDismiss={post.clearError} />}
+        <div style={{ display: 'flex', gap: 'var(--s2)', alignItems: 'center' }}>
+          <Button variant="primary" type="submit" disabled={!!problem || post.loading}>{post.loading ? 'Saving…' : 'Take it in'}</Button>
+          <Button onClick={onClose}>Cancel</Button>
+          <span style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>{problem ?? <>charge <Rupee paise={(add ?? 0) + (lab ?? 0)} /></>}</span>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div style={{
-      fontSize: 'var(--t-sm)', color: 'var(--text-mute)',
-      textTransform: 'uppercase', letterSpacing: '0.04em',
-      marginBottom: 'var(--s2)',
-    }}>{children}</div>
-  );
-}
+function DeliverRepair({ repair, onClose, onPosted }: { repair: RepairRow; onClose: () => void; onPosted: () => void }) {
+  const [cash, setCash] = useState(String(repair.totalPaise / 100));
+  const [bank, setBank] = useState('');
+  const post = useMutation<RepairDeliver, { balancePaise: number }>((p) => invoke(CH.repairDeliver, p));
+  const c = rupeesIn(cash); const b = rupeesIn(bank);
+  const balance = repair.totalPaise - (c ?? 0) - (b ?? 0);
+  const problem = c === null || b === null ? 'Enter valid amounts.' : null;
 
-function InlineAlert({ message, onDismiss }: { message: string; onDismiss?: () => void }) {
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); e.stopPropagation();
+    if (problem || c === null || b === null) return;
+    try {
+      const r = await post.run({ id: repair.id, paidCashPaise: c, paidBankPaise: b });
+      toast.success(r.balancePaise > 0 ? `Repair ${repair.slipNo} handed back · ₹${(r.balancePaise / 100).toLocaleString('en-IN')} left on the customer's account` : `Repair ${repair.slipNo} handed back`);
+      onPosted();
+    } catch { /* surfaced via post.error */ }
+  }
+
   return (
-    <div className="alert">
-      <span style={{ whiteSpace: 'pre-wrap' }}>{message}</span>
-      {onDismiss && <button className="alert__dismiss" onClick={onDismiss} aria-label="dismiss">×</button>}
-    </div>
+    <Modal title={`Hand back repair ${repair.slipNo}`} onClose={onClose}>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+        <div style={{ fontSize: 'var(--t-sm)' }}>{repair.partyName} · {repair.description}</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s3)' }}>
+          <Field label="Cash taken (₹)" autoFocus numeric inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
+          <Field label="Bank / UPI taken (₹)" numeric inputMode="decimal" placeholder="0" value={bank} onChange={(e) => setBank(e.target.value)} />
+        </div>
+        <dl className="kv">
+          <dt>Charge</dt><dd><Rupee paise={repair.totalPaise} /></dd>
+          <dt className="kv__grand-label">{balance >= 0 ? "Left on the customer's account" : 'Paid over, kept as their credit'}</dt>
+          <dd className="kv__grand-value"><Rupee paise={Math.abs(balance)} /></dd>
+        </dl>
+        {post.error && <InlineAlert message={post.error} onDismiss={post.clearError} />}
+        <div style={{ display: 'flex', gap: 'var(--s2)', alignItems: 'center' }}>
+          <Button variant="primary" type="submit" disabled={!!problem || post.loading}>{post.loading ? 'Saving…' : 'Hand it back'}</Button>
+          <Button onClick={onClose}>Close</Button>
+          {problem && <span style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}>{problem}</span>}
+        </div>
+      </form>
+    </Modal>
   );
 }

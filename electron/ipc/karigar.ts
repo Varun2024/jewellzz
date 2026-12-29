@@ -12,6 +12,7 @@ import {
 } from '../../shared/ipc';
 import { camelize } from '../mappers';
 import { on, audit } from './_shared';
+import { currentActor } from '../auth';
 
 export function register(ipc: IpcMain): void {
   on(ipc, CH.karigarsList, null, () =>
@@ -52,21 +53,15 @@ export function register(ipc: IpcMain): void {
   });
 
   on(ipc, CH.karigarIssuePost, KarigarIssueInput, (p) => {
-    const res = postKarigarIssue(getDb(), p);
-    audit('karigar_issue', res.id, 'post', null, res);
-    return res;
+    return postKarigarIssue(getDb(), p, currentActor());
   });
 
   on(ipc, CH.karigarReceiptPost, KarigarReceiptInput, (p) => {
-    const res = postKarigarReceipt(getDb(), p);
-    audit('karigar_receipt', res.id, 'post', null, res);
-    return res;
+    return postKarigarReceipt(getDb(), p, currentActor());
   });
 
   on(ipc, CH.karigarPay, KarigarPayInput, (p) => {
-    const res = payKarigar(getDb(), p);
-    audit('karigar_pay', res.id, 'post', null, res);
-    return res;
+    return payKarigar(getDb(), p, currentActor());
   });
 
   on(ipc, CH.karigarIssuesList, z.object({ karigarId: z.number().int().optional() }).default({}), ({ karigarId }) => {

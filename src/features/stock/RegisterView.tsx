@@ -3,7 +3,7 @@
  * lots/pieces (right), stats strip along the foot. */
 
 import { useMemo, useState } from 'react';
-import { Plus, Tag, Check, UsersThree, Recycle, Warning } from '@phosphor-icons/react';
+import { Plus, Tag, Check, Recycle, Warning, Compass } from '@phosphor-icons/react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation, errText } from '@/lib/useAsync';
 import { fmtGrams, fmtFineGrams } from '@/lib/format';
@@ -139,9 +139,9 @@ export function RegisterView({ onMode }: { onMode: (m: Exclude<StockMode, 'regis
             <button className="jz-btn" onClick={() => onMode('receive')}><Plus /><small>Receive</small></button>
             <button className="jz-btn ghost" onClick={() => onMode('tag')}><Tag /><small>Tag</small></button>
             <button className="jz-btn ghost" onClick={() => onMode('count')}><Check /><small>Count</small></button>
-            <button className="jz-btn ghost" onClick={() => onMode('parties')}><UsersThree /><small>Parties</small></button>
             <button className="jz-btn ghost" onClick={() => onMode('old')}><Recycle /><small>Old gold</small></button>
             <button className="jz-btn ghost" onClick={() => onMode('damaged')}><Warning /><small>Damaged</small></button>
+            <button className="jz-btn ghost" onClick={() => onMode('guide')}><Compass /><small>How it flows</small></button>
           </div>
         </div>
 

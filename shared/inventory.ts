@@ -108,6 +108,8 @@ export type Piece = {
   stoneShape: string | null; stoneColour: string | null; stoneClarity: string | null;
   status: 'in_stock' | 'sold' | 'repair' | 'damaged' | 'missing';
   statusRefType: string | null; statusRefId: number | null; active: number; createdAt: number; updatedAt: number;
+  /** set while the piece is under a bunch tag / out with a customer on approval */
+  bunchId?: number | null; approvalId?: number | null;
 };
 
 export type OpenLot = {

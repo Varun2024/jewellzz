@@ -22,7 +22,7 @@ const rupees = (s: string): number | null => {
   return Number.isFinite(n) && n >= 0 ? rupeesToPaise(n) : null;
 };
 
-export function ReceiveArea({ onDone }: { onDone: () => void }) {
+export function ReceiveArea({ onDone, partyId }: { onDone: () => void; partyId?: number }) {
   const [view, setView] = useState<'new' | 'bills'>('new');
   const [correct, setCorrect] = useState<ReceiveBillDetail | null>(null);
   return (
@@ -42,7 +42,7 @@ export function ReceiveArea({ onDone }: { onDone: () => void }) {
               </div>
             )}
             {/* key: a correction remounts the form so its lines are seeded fresh */}
-            <ReceiveFlow key={correct?.bill.id ?? 'new'} onDone={onDone} {...(correct ? { correct } : {})} />
+            <ReceiveFlow key={correct?.bill.id ?? 'new'} onDone={onDone} {...(correct ? { correct } : {})} {...(partyId !== undefined ? { initialPartyId: partyId } : {})} />
           </>
         )}
     </>
@@ -87,7 +87,7 @@ function ReceiveBillsView({ onCorrect }: { onCorrect: (d: ReceiveBillDetail) => 
               <thead><tr>
                 <th style={{ width: 130 }}>Bill</th><th style={{ width: 96 }}>Date</th><th>Supplier</th>
                 <th className="num" style={{ width: 120 }}>Received</th><th className="num" style={{ width: 120 }}>Still in lots</th>
-                <th style={{ width: 240 }}>Status</th><th style={{ width: 290 }} />
+                <th style={{ width: 200 }}>Status</th><th style={{ width: 1 }} aria-label="Actions" />
               </tr></thead>
               <tbody>
                 {shown.map((b) => {
@@ -112,11 +112,11 @@ function ReceiveBillsView({ onCorrect }: { onCorrect: (d: ReceiveBillDetail) => 
                       </td>
                       <td className="num">
                         {!cancelled && (
-                          <span style={{ display: 'inline-flex', gap: 'var(--s2)' }}>
-                            {b.docType !== 'gst' && <Button variant="link" onClick={() => setOpen({ kind: 'gst', bill: b })}>make GST…</Button>}
-                            {b.remainingUg > 0 && <Button variant="link" onClick={() => setOpen({ kind: 'return', bill: b })}>return…</Button>}
-                            {whole && <Button variant="link" onClick={() => setOpen({ kind: 'correct', bill: b })}>correct…</Button>}
-                            {whole && <Button variant="link" style={{ color: 'var(--neg)' }} onClick={() => setOpen({ kind: 'cancel', bill: b })}>cancel…</Button>}
+                          <span className="btn-row">
+                            {b.docType !== 'gst' && <Button className="btn--sm" onClick={() => setOpen({ kind: 'gst', bill: b })}>Make GST</Button>}
+                            {b.remainingUg > 0 && <Button className="btn--sm" onClick={() => setOpen({ kind: 'return', bill: b })}>Return</Button>}
+                            {whole && <Button className="btn--sm" onClick={() => setOpen({ kind: 'correct', bill: b })}>Correct</Button>}
+                            {whole && <Button className="btn--sm btn--danger" onClick={() => setOpen({ kind: 'cancel', bill: b })}>Cancel</Button>}
                           </span>
                         )}
                       </td>
