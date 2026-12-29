@@ -12,7 +12,13 @@ export * from './pipelines';
 export * from './refining';
 export * from './rates';
 export * from './ledger';
+export * from './oldmetal';
+export * from './lotadjust';
+export * from './bunch';
 export * from './inventory';
+export * from './dayclose';
+export * from './salefix';
+export * from './invoice-design';
 
 // ────────────────────────────────────────────────────────────
 // Channel names — single source of truth for both processes
@@ -41,9 +47,16 @@ export const CH = {
   saleGet: 'sale.get',
   salesList: 'sales.list',
   salePrint: 'sale.print',
+  saleShare: 'sale.share',
+  saleEstimate: 'sale.estimate',
+  saleCancel: 'sale.cancel',
+  saleReturn: 'sale.return',
   purchasePost: 'purchase.post',
   purchasesList: 'purchases.list',
   ledgerCash: 'ledger.cash',
+  ledgerBank: 'ledger.bank',
+  oldMetalList: 'oldmetal.list',
+  oldMetalOut: 'oldmetal.out',
   ledgerMetal: 'ledger.metal',
   ledgerParty: 'ledger.party',
   metalBuckets: 'ledger.metal.buckets',
@@ -126,10 +139,39 @@ export const CH = {
   auditConfirm: 'audit.confirm',
   auditUndo: 'audit.undo',
   piecesMissing: 'pieces.missing',
+  piecesDamaged: 'pieces.damaged',
+  bunchCreate: 'bunch.create',
+  bunchOpen: 'bunch.open',
+  bunchByTag: 'bunch.byTag',
+  bunchList: 'bunch.list',
+  lotCountAccept: 'lot.count.accept',
+  lotDamage: 'lot.damage',
+  lotAdjustRestore: 'lot.adjust.restore',
+  lotAdjustList: 'lot.adjust.list',
   settingsWipeDb: 'settings.wipeDb',
-  panniDefaultsGet: 'settings.panniDefaults.get',
-  panniDefaultsSet: 'settings.panniDefaults.set',
+  purityGet: 'settings.purity.get',
+  puritySet: 'settings.purity.set',
+  receiveNextNo: 'receive.nextNo',
+  receiveBills: 'receive.bills',
+  receiveGet: 'receive.get',
+  receiveCancel: 'receive.cancel',
+  receiveReturn: 'receive.return',
+  receiveAddGst: 'receive.addGst',
   stockBalance: 'stock.balance',
   ageingReport: 'report.ageing',
   ageingCsv: 'report.ageing.csv',
+  invoiceDesignGet: 'invoice.design.get',
+  invoiceDesignSet: 'invoice.design.set',
+  invoicePreview: 'invoice.preview',
+  invoiceTemplatesGet: 'invoice.templates.get',
+  invoiceTemplatesSet: 'invoice.templates.set',
+  printPrefsGet: 'print.prefs.get',
+  printPrefsSet: 'print.prefs.set',
+  printersList: 'print.printers',
+  printTest: 'print.test',
+  invoiceLogoPick: 'invoice.logo.pick',
+  auditList: 'audit.list',
+  daySummary: 'day.summary',
+  dayClose: 'day.close',
+  dayClosesList: 'day.closes.list',
 } as const;
