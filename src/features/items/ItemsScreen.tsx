@@ -3,9 +3,9 @@
 import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useAsync, useMutation } from '@/lib/useAsync';
-import { fmtPaise } from '@/lib/format';
 import { CategoryBadge } from '@/components/CategoryBadge';
 import type { Item, ItemInput } from '@shared/ipc';
+import { stampsFor } from '@shared/purity';
 import {
   Sheet, Button, Field, Progress, Empty, toast,
 } from '@/components/ui';
@@ -24,12 +24,9 @@ const EMPTY: Form = {
 const CATEGORIES = ['gold', 'silver', 'stone', 'artificial'] as const;
 const UNITS = ['gms', 'carat', 'pcs'] as const;
 const MODES = ['pct', 'per_gram', 'per_pcs'] as const;
-export const STAMPS: Record<string, readonly string[]> = {
-  gold: ['24k', '22k', '20k', '18k'],
-  silver: ['925', '999'],
-};
-const CUSTOM = '__custom';
 const DEFAULT_STAMP: Record<string, string> = { gold: '22k', silver: '925' };
+/** Stamp to fall back on when the category changes: the usual one if the shop still lists it, else its first. */
+const defaultStamp = (cat: string): string => { const l = stampsFor(cat); return l.includes(DEFAULT_STAMP[cat]) ? DEFAULT_STAMP[cat] : l[0] ?? ''; };
 
 function needsStamp(cat: string) { return cat === 'gold' || cat === 'silver'; }
 const rateLabel = (mode: string) => (mode === 'pct' ? '%' : mode === 'per_gram' ? '₹/g' : '₹/pc');
@@ -110,7 +107,7 @@ export function ItemsScreen() {
                          options={CATEGORIES}
                          onChange={(v) => setForm({
                            ...form, category: v as Item['category'],
-                           stamp: STAMPS[v]?.includes(form.stamp) ? form.stamp : (DEFAULT_STAMP[v] ?? ''),
+                           stamp: stampsFor(v).includes(form.stamp) ? form.stamp : defaultStamp(v),
                          })} />
             <SelectField label="Unit" value={form.unit}
                          options={UNITS}
@@ -215,35 +212,26 @@ export function ItemsScreen() {
 function fmtRate(mode: string, v: number) {
   if (!v) return '—';
   // pct values are stored as basis points
-  return mode === 'pct' ? `${v / 100}%` : `${fmtPaise(v)}${mode === 'per_gram' ? '/g' : '/pc'}`;
+  return mode === 'pct' ? `${v / 100}%` : `₹${v / 100}${mode === 'per_gram' ? '/g' : '/pc'}`;
 }
 
-/** Stamp dropdown per category (gold/silver lists + custom entry); disabled for stone/artificial. */
+/** Stamp dropdown per category, from Settings → Stamps & purity; disabled for stone/artificial. */
 function StampField({ category, value, onChange }: {
   category: string; value: string; onChange: (v: string) => void;
 }) {
-  const list = STAMPS[category] ?? [];
-  const [customMode, setCustomMode] = useState(value !== '' && !list.includes(value));
-  if (!STAMPS[category]) {
+  const list = stampsFor(category);
+  if (!needsStamp(category)) {
     return <Field label="Stamp" disabled placeholder="n/a for stone / artificial" value="" onChange={() => {}} />;
   }
-  // explicit mode: a custom entry equal to a preset must stay in the text input
   return (
     <div className="field">
-      <label className="field__label">Stamp *</label>
-      <select className="input" value={customMode ? CUSTOM : value}
-              onChange={(e) => {
-                const custom = e.target.value === CUSTOM;
-                setCustomMode(custom);
-                onChange(custom ? '' : e.target.value);
-              }}>
+      <label className="field__label" htmlFor="design-stamp">Stamp *</label>
+      <select id="design-stamp" className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+        {/* a design saved with a stamp since removed from the list still shows it */}
+        {value !== '' && !list.includes(value) && <option value={value}>{value} (not in list)</option>}
         {list.map((o) => <option key={o} value={o}>{o}</option>)}
-        <option value={CUSTOM}>custom…</option>
       </select>
-      {customMode && (
-        <input className="input" style={{ marginTop: 'var(--s1)' }} placeholder="e.g. 14k" maxLength={20}
-               aria-label="Custom stamp" value={value} onChange={(e) => onChange(e.target.value)} />
-      )}
+      <div className="field__hint">more stamps: Settings → Stamps &amp; purity</div>
     </div>
   );
 }

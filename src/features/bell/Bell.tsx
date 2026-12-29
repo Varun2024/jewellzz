@@ -237,7 +237,8 @@ function BellGlance() {
           invoke<any[]>(CH.approvalsList, { status: 'open' }),
           invoke<any[]>(CH.ordersList, {}),
           invoke<Array<{ metalBalanceUg: number }>>(CH.karigarBalances),
-          invoke<Array<{ totalPaise: number }>>(CH.salesList, { fromTs: start, toTs: end }),
+          invoke<Array<{ totalPaise: number; cancelledAt: number | null }>>(CH.salesList, { fromTs: start, toTs: end })
+            .then((rows) => rows.filter((s) => !s.cancelledAt)),
         ]);
         if (!alive) return;
         setRates(r);
@@ -258,8 +259,8 @@ function BellGlance() {
   return (
     <div style={{ padding: 'var(--s3)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s3)' }}>
       <GlanceCard title="rates">
-        <GlanceRow label="Au 22k" value={au22k ? <><Rupee paise={au22k.ratePaisePerG} />/g</> : '—'} />
-        <GlanceRow label="Ag 925" value={ag925 ? <><Rupee paise={ag925.ratePaisePerG} />/g</> : '—'} />
+        <GlanceRow label="Au 22k" value={au22k ? <><Rupee exact paise={au22k.ratePaisePerG} />/g</> : '—'} />
+        <GlanceRow label="Ag 925" value={ag925 ? <><Rupee exact paise={ag925.ratePaisePerG} />/g</> : '—'} />
       </GlanceCard>
 
       <GlanceCard title="today">

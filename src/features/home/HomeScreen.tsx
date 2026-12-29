@@ -20,7 +20,8 @@ export function HomeScreen({ me, onOpenCounter }: { me: MyUser; onOpenCounter: (
 
   const y = yesterdayBounds();
   const salesYesterday = useAsync<Array<{ totalPaise: number }>>(
-    () => invoke(CH.salesList, { fromTs: y.from, toTs: y.to }),
+    () => invoke<Array<{ totalPaise: number; cancelledAt: number | null }>>(CH.salesList, { fromTs: y.from, toTs: y.to })
+      .then((rows) => rows.filter((s) => !s.cancelledAt)),
     [y.from, y.to],
   );
   const openApprovals = useAsync<any[]>(() => invoke(CH.approvalsList, { status: 'open' }));
@@ -178,7 +179,7 @@ function RateBig({ label, rate, loading }: { label: string; rate: MetalRate | un
           color: 'var(--text)', fontVariantNumeric: 'tabular-nums', lineHeight: 1,
         }}>
           {rate
-            ? <><Rupee paise={rate.ratePaisePerG} /><span style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}> /g</span></>
+            ? <><Rupee exact paise={rate.ratePaisePerG} /><span style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)' }}> /g</span></>
             : <span style={{ color: 'var(--text-faint)' }}>—</span>}
         </div>
       )}
