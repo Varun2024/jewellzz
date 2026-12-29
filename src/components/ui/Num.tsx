@@ -3,7 +3,7 @@
  * Every number in the app renders through one of these. Screens never format
  * numbers inline. If a screen needs a new numeric format, extend a primitive.
  *
- *   <Rupee paise={sale.total} />           →  ₹ 12,34,567.89
+ *   <Rupee paise={sale.total} />           →  ₹ 12,34,568
  *   <Weight ug={item.weightUg} />          →  12.345 g
  *   <Weight ug={stone.ug} unit="ct" />     →  0.615 ct
  *   <Num value={42} />                     →  42     (tabular, mono)
@@ -11,10 +11,10 @@
 
 import type { HTMLAttributes } from 'react';
 
-const inr = new Intl.NumberFormat('en-IN', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+// whole rupees on screen; paise stay exact in storage
+const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+// a per-gram rate is the one amount that keeps its paise (silver at ₹78.50/g is not ₹79)
+const inrExact = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const intFmt = new Intl.NumberFormat('en-IN');
 
 type Sign = 'pos' | 'neg' | 'zero';
@@ -56,9 +56,11 @@ export function Num({ value, fractionDigits, signed, className, ...rest }: NumPr
 export interface RupeeProps extends NumBaseProps {
   paise: number;
   glyph?: boolean;
+  /** Show paise. For per-gram rates only; amounts round to the rupee. */
+  exact?: boolean;
 }
 
-export function Rupee({ paise, signed, glyph = true, className, ...rest }: RupeeProps) {
+export function Rupee({ paise, signed, glyph = true, exact, className, ...rest }: RupeeProps) {
   const sign = signed ? signOf(paise) : undefined;
   const abs = Math.abs(paise) / 100;
   const magnitude = signed ? abs : paise / 100;
@@ -70,7 +72,7 @@ export function Rupee({ paise, signed, glyph = true, className, ...rest }: Rupee
     >
       {glyph && <span className="num__glyph">₹</span>}
       {signed && sign === 'neg' ? '−' : ''}
-      {inr.format(signed ? magnitude : magnitude)}
+      {(exact ? inrExact : inr).format(magnitude)}
     </span>
   );
 }

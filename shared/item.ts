@@ -50,6 +50,8 @@ export const Item = z.object({
   stockWtUg: z.number().int(),
   onHandWtUg: z.number().int().default(0),
   onHandQty: z.number().int().default(0),
+  // file name of the design's main photo (shown as photo://<name>), when it has one
+  primaryPhoto: z.string().nullable().optional(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });

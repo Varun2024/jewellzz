@@ -3,7 +3,9 @@
 import { UG_PER_GRAM, UG_PER_CARAT } from '@shared/weight';
 export { gramsToUg, caratToUg } from '@shared/weight';
 
-const inr = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Amounts show as whole rupees (paise are still stored and summed exactly underneath).
+// Five decimals are for metal weights only.
+const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 
 export function fmtPaise(paise: number): string {
   return `₹${inr.format(paise / 100)}`;

@@ -38,7 +38,13 @@ export type DepositInput = z.infer<typeof DepositInput>;
 export const PaymentInput = z
   .object({
     partyId: z.number().int().positive(),
+    // 'out' = the shop pays the party (default); 'in' = the party pays the shop.
+    direction: z.enum(['out', 'in']).optional(),
+    // Direction of the metal leg when it differs from the cash leg (e.g. they pay cash, we give metal).
+    metalDirection: z.enum(['out', 'in']).optional(),
     cashPaise: z.number().int().min(0).default(0),
+    // bank / UPI money, moving the same way as the cash leg
+    bankPaise: z.number().int().min(0).optional(),
     metal: z
       .object({
         category: z.enum(['gold', 'silver']),
@@ -47,5 +53,5 @@ export const PaymentInput = z
       })
       .optional(),
   })
-  .refine((p) => p.cashPaise > 0 || p.metal !== undefined, { message: 'payment needs cash or metal' });
+  .refine((p) => p.cashPaise > 0 || (p.bankPaise ?? 0) > 0 || p.metal !== undefined, { message: 'payment needs cash, bank or metal' });
 export type PaymentInput = z.infer<typeof PaymentInput>;

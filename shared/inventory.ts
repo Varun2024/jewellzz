@@ -113,6 +113,9 @@ export type Piece = {
 export type OpenLot = {
   id: number; itemId: number; stamp: string | null; remainingWtUg: number; receivedWtUg: number;
   purchaseDate: number; itemName: string; itemSku: string;
+  category: string;
+  /** Who the lot was bought from, and on which bill. Null for opening stock. */
+  supplierName: string | null; billNo: string | null;
 };
 
 // Age buckets in whole days since inflow (purchase_date). Upper bound inclusive; last is open-ended.
