@@ -103,6 +103,10 @@ export function deactivateUser(db: Database.Database, userId: number): void {
 export const OWNER_ONLY_CHANNELS: ReadonlySet<string> = new Set([
   'company.update',
   'rates.upsert',
+  'settings.purity.set',
+  'audit.list', 'oldmetal.out', 'print.prefs.set', 'print.test',
+  'invoice.design.set', 'invoice.templates.set',
+  'invoice.logo.pick',
   'rates.delete',
   'parties.delete',
   'items.delete',
@@ -123,7 +127,6 @@ export const OWNER_ONLY_CHANNELS: ReadonlySet<string> = new Set([
   'collections.delete',
   'labels.print',
   'settings.wipeDb',
-  'settings.panniDefaults.set',
 ]);
 
 export function assertRole(channel: string): void {

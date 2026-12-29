@@ -1,6 +1,6 @@
 {
   "name": "jewelzz",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Offline jewellery shop management",
   "main": "dist-electron/electron/main.js",
@@ -25,6 +25,7 @@
     "better-sqlite3": "^11.7.0",
     "bwip-js": "^4.5.1",
     "node-cron": "^3.0.3",
+    "pdf-to-printer": "^5.8.1",
     "pdfkit": "^0.15.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -46,17 +47,34 @@
       "!**/*.ts"
     ],
     "extraResources": [
-      { "from": "db/migrations", "to": "db/migrations", "filter": ["**/*.sql"] }
+      {
+        "from": "db/migrations",
+        "to": "db/migrations",
+        "filter": [
+          "**/*.sql"
+        ]
+      }
     ],
     "asarUnpack": [
       "**/*.node",
-      "**/better-sqlite3/**"
+      "**/better-sqlite3/**",
+      "**/pdf-to-printer/dist/*.exe"
     ],
     "win": {
       "icon": "build/icon.ico",
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "nsis": {

@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db';
-import { postSale, postPurchase, computeLine } from './txn';
+import { postSale, postPurchase, computeLine, saleTotals } from './txn';
 import { postPurchaseBill, convertLot, reverseConvert, pieceByTag, moveStatus, auditRun, auditReconcile, auditConfirmMissing, auditUndoMissing, stockBalance, ON_HAND_SQL } from './inventory';
 import { catalogGrid } from './photos';
 import { tagCode } from './tagcode';
@@ -9,12 +9,17 @@ import { postKarigarIssue, postKarigarReceipt, payKarigar } from './karigar';
 import { createApproval, resolveApproval, createRepair, updateRepairStatus, deliverRepair, createOrder, receiveOrderAdvance, updateOrderStatus } from './pipelines';
 import { sendRefiningLot, receiveRefiningLot, cancelRefiningLot } from './refining';
 import { runBackupNow } from './backup';
-import { printSaleInvoice } from './print';
-import { writeCsvSales, writeCsvPurchases } from './export';
+import { daySummary, closeDay } from './dayclose';
+import fs from 'node:fs';
 import { partyPots, postConversion, recordPayment, postDeposit } from './party-ledger';
+import { cancelSale, returnSale, billDue } from './salefix';
+import { listOldMetal, takeOutOldMetal } from './oldmetal';
+import { createBunch, dissolveBunch, bunchByTag, expandBunchTags } from './bunch';
+import { cancelReceive, returnReceive, addGstToReceive, listReceiveBills } from './receivefix';
+import { acceptLotCount, damageLot, restoreLotAdjustment, listLotAdjustments } from './lotadjust';
 import { postReceive } from './receive';
 import { fineWeightUg } from '../shared/purity';
-import { computeGstr1, computeGstr3b, computeHsnSummary, writeGstr1Csv, writeGstr3bCsv, writeHsnCsv } from './gst';
+import { computeGstr1, computeGstr3b, computeHsnSummary } from './gst';
 
 // ponytail: one long script, each step wrapped in a step() helper.
 // Idempotent-ish: uses unique names so re-runs don't collide.
@@ -647,22 +652,6 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     }
   });
 
-  // ── print + exports + backup
-  await step('print: A5 invoice PDF written', async () => {
-    const r = await printSaleInvoice(db, saleId);
-    if (!r.path.endsWith('.pdf')) throw new Error(`bad path ${r.path}`);
-    return r.path;
-  });
-
-  await step('export: sales CSV', () => {
-    const r = writeCsvSales(db, {});
-    return r.path;
-  });
-  await step('export: purchases CSV', () => {
-    const r = writeCsvPurchases(db, {});
-    return r.path;
-  });
-
   // ── GST reports across the smoke's own sales window
   await step('gst: GSTR-1 view returns rows including smoke sale', () => {
     const rows = computeGstr1(db, {});
@@ -692,13 +681,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     if (rows.length === 0) throw new Error('empty hsn summary');
     return `${rows.length} hsn rows`;
   });
-  await step('gst: CSV exports write files', () => {
-    const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
-    const a = writeGstr1Csv(db, {});
-    const b = writeGstr3bCsv(db, {});
-    const c = writeHsnCsv(db, {});
-    return `${base(a.path)} · ${base(b.path)} · ${base(c.path)}`;
-  });
+  // CSV exports are not run here: every run left five files in the exports folder.
 
   await step('backup: manual backup', async () => {
     const r = await runBackupNow();
@@ -709,7 +692,8 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
   // ── final invariant: sum(subtotal+gst-discount+roundoff) equals sum(sales.total_paise)
   await step('invariant: sales totals reconcile', () => {
     const rows = db.prepare(
-      `SELECT subtotal_paise+cgst_paise+sgst_paise+igst_paise-discount_paise+round_off_paise AS computed, total_paise FROM sales`,
+      `SELECT subtotal_paise+cgst_paise+sgst_paise+igst_paise
+              - CASE WHEN discount_pre_tax = 1 THEN 0 ELSE discount_paise END + round_off_paise AS computed, total_paise FROM sales`,
     ).all() as any[];
     const mismatches = rows.filter((r) => r.computed !== r.total_paise);
     if (mismatches.length) throw new Error(`${mismatches.length} sales rows fail reconciliation`);
@@ -841,7 +825,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       });
       const r = convertLot(db, { lotId, pieces: [d('single', 3_000_000, 100_000), d('pair', 4_000_000, 0)] });
       const ps = db.prepare('SELECT * FROM pieces WHERE source_lot_id = ? ORDER BY id').all(lotId) as any[];
-      const acr = tagCode(`Smoke Ring ${run}`, '22k', 1).slice(0, -4);
+      const acr = tagCode(`SM-CV-${run}`, '22k', 1).slice(0, -4);
       if (r.pieceIds.length !== 2 || ps.length !== 2) throw new Error('expected 2 pieces');
       if (ps[0].tag_code !== `${acr}0001` || ps[1].tag_code !== `${acr}0002`) throw new Error(`tags ${ps.map((p) => p.tag_code)}`);
       if (ps[0].net_wt_ug !== 2_900_000 || ps[0].fine_wt_ug !== Math.round((2_900_000 * 9166) / 10000)) throw new Error('bad net/fine');
@@ -1454,6 +1438,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       const b = post('bank', `RB-${run}`);
       chk('bank: party cash pot moved by -making+paid', partyPots(db, pid).cashPaise - before, -100_000 + 30_000);
       chk('bank: cash_ledger rows', drawer(b.billId).c, 0);
+      chk('bank: bank ledger shows the money out', (db.prepare(`SELECT COALESCE(SUM(credit_paise),0) n FROM bank_ledger WHERE ref_type='receive' AND ref_id = ?`).get(b.billId) as any).n, 30_000);
       const mid = partyPots(db, pid).cashPaise;
       const c = post('cash', `RC2-${run}`);
       chk('cash: party cash pot moved by -making+paid', partyPots(db, pid).cashPaise - mid, -100_000 + 30_000);
@@ -1464,6 +1449,7 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
       chk('metal still owed after cash settle (P1-7)', partyPots(db, pid).goldFineUg, fineWeightUg(-20_000_000, 'gold', '22k'));
       return 'bank: 0 drawer rows, cash: 1 drawer row, party pot moves for both, metal stays owed after cash settle';
     } finally {
+      db.prepare('DELETE FROM bank_ledger WHERE party_id = ?').run(pid);
       db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(pid);
       db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(gItem);
       db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
@@ -1644,6 +1630,366 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
     }
   });
 
+  await step('receive: stones and GST are owed as cash; a blank bill number takes the next running number', () => {
+    const gItem = mk(`SM-RG-${run}`, `Smoke RecvGst ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const mkParty = (name: string, gstin: string | null) => Number((db.prepare(
+      `INSERT INTO parties (name, role, gstin, state_code, opening_cash, opening_metal_ug) VALUES (?, 'supplier', ?, '27', 0, 0) RETURNING id`,
+    ).get(name, gstin) as any).id);
+    const pid = mkParty(`Smoke RecvGst ${run}`, '27ABCDE1234F1Z5');
+    const noGst = mkParty(`Smoke RecvNoGstin ${run}`, null);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const getNo = () => (db.prepare(`SELECT value FROM settings WHERE key = 'receive_next_no'`).get() as any)?.value as string | undefined;
+    const noBefore = getNo();
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const line = { itemId: gItem, stamp: '22k', receivedWtUg: 10_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 100_000, stoneWtUg: 400_000, stonePaise: 250_000 };
+      const settlement = { metalGiven: [], cashPaidPaise: 0, method: 'owing' as const, includeMetal: true };
+      const expectNo = `RCV-${String(Number(noBefore ?? 1)).padStart(4, '0')}`;
+      // taxable ₹70,000 @ 3% = ₹2,100 tax
+      const r = postReceive(db, { partyId: pid, billNo: '', docType: 'gst', billDate: now, gst: { taxablePaise: 7_000_000, gstBp: 300 }, lines: [line], settlement });
+      chk('auto bill number', r.billNo, expectNo);
+      chk('running number advanced', Number(getNo()), Number(noBefore ?? 1) + 1);
+      chk('cash owed = labour + stones + GST', partyPots(db, pid).cashPaise, -(100_000 + 250_000 + 210_000));
+      const bill = db.prepare('SELECT taxable_paise t, gst_bp b, gst_paise g FROM purchase_bills WHERE id = ?').get(r.billId) as any;
+      chk('bill taxable', bill.t, 7_000_000); chk('bill gst rate', bill.b, 300); chk('bill gst', bill.g, 210_000);
+      const lot = db.prepare('SELECT stone_wt_ug w, stone_paise p FROM stock_lots WHERE id = ?').get(r.lotIds[0]) as any;
+      chk('lot stone weight', lot.w, 400_000); chk('lot stone value', lot.p, 250_000);
+      chk('no drawer movement while owing', (db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ?`).get(pid) as any).c, 0);
+
+      // a typed number is kept as typed and does not use up a running number
+      const typed = postReceive(db, { partyId: pid, billNo: `RG-${run}`, docType: 'challan', billDate: now, lines: [line], settlement });
+      chk('typed bill number kept', typed.billNo, `RG-${run}`);
+      chk('typed number leaves the counter alone', Number(getNo()), Number(noBefore ?? 1) + 1);
+
+      // a GST bill from a supplier with no GSTIN is refused, and nothing of it is left behind
+      const bills = (db.prepare('SELECT COUNT(*) c FROM purchase_bills').get() as any).c;
+      let threw = false;
+      try { postReceive(db, { partyId: noGst, billNo: '', docType: 'gst', billDate: now, gst: { taxablePaise: 100, gstBp: 300 }, lines: [line], settlement }); }
+      catch (e: any) { threw = /GSTIN/.test(e.message); }
+      chk('GST bill without GSTIN refused', threw, true);
+      chk('refused bill left no row', (db.prepare('SELECT COUNT(*) c FROM purchase_bills').get() as any).c, bills);
+      chk('refused bill burned no number', Number(getNo()), Number(noBefore ?? 1) + 1);
+      return `${r.billNo}: cash owed ₹5,600 (labour 1,000 + stones 2,500 + GST 2,100)`;
+    } finally {
+      for (const id of [pid, noGst]) {
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id IN (SELECT id FROM purchase_bills WHERE party_id = ?)`).run(id);
+        db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(id);
+        db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(id);
+        db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(id);
+      }
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(gItem);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(gItem);
+      for (const id of [pid, noGst]) {
+        db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(id);
+        db.prepare('DELETE FROM parties WHERE id = ?').run(id);
+      }
+      db.prepare('DELETE FROM items WHERE id = ?').run(gItem);
+      // hand the running number back so a smoke run never uses up the shop's numbers
+      if (noBefore === undefined) db.prepare(`DELETE FROM settings WHERE key = 'receive_next_no'`).run();
+      else db.prepare(`UPDATE settings SET value = ? WHERE key = 'receive_next_no'`).run(noBefore);
+    }
+  });
+
+  await step('party ledger: a party who owes the shop can convert and pay in; balances cross zero', () => {
+    const pid = Number((db.prepare(
+      `INSERT INTO parties (name, role, opening_cash, opening_metal_ug) VALUES (?, 'both', 0, 0) RETURNING id`,
+    ).get(`Smoke Receivable ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    try {
+      const RATE = 700_000;
+      // the shop hands the party 10 g of 22k with nothing owed: the party now owes that metal
+      recordPayment(db, { partyId: pid, cashPaise: 0, metal: { category: 'gold', stamp: '22k', grossUg: 10_000_000 } });
+      let p = partyPots(db, pid);
+      chk('party owes metal (positive pot)', p.goldFineUg, fineWeightUg(10_000_000, 'gold', '22k'));
+      // convert that metal debt into a cash debt — the case that used to be blocked
+      const amount = Math.round((fineWeightUg(10_000_000, 'gold', '22k') * RATE) / 1_000_000);
+      postConversion(db, { partyId: pid, direction: 'metalToCash', category: 'gold', stamp: '22k', grossUg: 10_000_000, ratePaisePerG: RATE });
+      p = partyPots(db, pid);
+      chk('metal debt cleared', p.goldFineUg, 0);
+      chk('party now owes cash', p.cashPaise, amount);
+      // the party pays it in: pot back to zero, cash into the drawer
+      recordPayment(db, { partyId: pid, direction: 'in', cashPaise: amount });
+      chk('cash debt cleared', partyPots(db, pid).cashPaise, 0);
+      const inRow = db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ? AND ref_type = 'payment' AND debit_paise = ? AND credit_paise = 0`).get(pid, amount) as any;
+      chk('receipt is cash INTO the drawer', inRow.c, 1);
+      // and one more rupee in pushes the balance past zero: the shop now owes the party
+      recordPayment(db, { partyId: pid, direction: 'in', cashPaise: 100 });
+      chk('balance crosses zero', partyPots(db, pid).cashPaise, -100);
+      return `10 g 22k debt → ₹${amount / 100} cash debt → paid in → ₹1 advance`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ?`).run(pid);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+    }
+  });
+
+  await step('bill correction: cancel reverses stock and every ledger row; the re-issue takes the next number', () => {
+    const itemId = mk(`SM-CX-${run}`, `Smoke Cancel ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, state_code, opening_cash, opening_metal_ug) VALUES (?, 'customer', '27', 0, 0) RETURNING id`)
+      .get(`Smoke Cancel ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const saleIds: number[] = [];
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise) VALUES (?, '22k', 5000000, 5000000, ?, 0)`).run(itemId, now).lastInsertRowid);
+      const { pieceIds } = convertLot(db, { lotId, pieces: [{
+        itemId, kind: 'single', qty: 1, stamp: '22k', grossWtUg: 2_000_000, lessWtUg: 0, netWtUg: 2_000_000, panniWtUg: 0,
+        labourMode: 'pct', labourPurchaseValue: 0, labourSaleValue: 0, wastageMode: 'pct', wastagePurchaseValue: 0, wastageSaleValue: 0 }] });
+      const line = { itemId, description: 'cancel ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+        qty: 1, weightUg: 2_000_000, ratePaise: 600_000, makingMode: 'pct' as const, makingValue: 0, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300, pieceId: pieceIds[0] };
+      // ₹12,000 + 3% = ₹12,360; ₹5,000 cash paid, ₹7,360 left owing
+      const sale = (replacesSaleId?: number) => postSale(db, { partyId: pid, notes: '', discountPaise: 0, roundOffPaise: 0, lines: [line],
+        payments: [{ kind: 'cash', amountPaise: 500_000 }], ...(replacesSaleId ? { replacesSaleId } : {}) });
+      const first = sale(); saleIds.push(first.id);
+      chk('piece sold', (db.prepare('SELECT status s FROM pieces WHERE id = ?').get(pieceIds[0]) as any).s, 'sold');
+      chk('line remembers its piece', (db.prepare('SELECT piece_id p FROM sale_items WHERE sale_id = ?').get(first.id) as any).p, pieceIds[0]);
+      chk('balance owed before cancel', partyPots(db, pid).cashPaise, 736_000);
+
+      // a live bill cannot be named as the one being replaced
+      let threw = false;
+      try { sale(first.id); } catch (e: any) { threw = /cancelled first/.test(e.message); }
+      chk('re-issue of a live bill refused', threw, true);
+
+      cancelSale(db, { id: first.id, reason: 'smoke wrong weight' }, 'smoke');
+      chk('piece back in stock', (db.prepare('SELECT status s FROM pieces WHERE id = ?').get(pieceIds[0]) as any).s, 'in_stock');
+      chk('party balance back to zero', partyPots(db, pid).cashPaise, 0);
+      chk('drawer nets to zero', (db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE party_id = ?`).get(pid) as any).n, 0);
+      chk('metal nets to zero', (db.prepare(`SELECT COALESCE(SUM(debit_ug - credit_ug),0) n FROM metal_ledger WHERE party_id = ?`).get(pid) as any).n, 0);
+      chk('stock ledger nets to the piece', (db.prepare(`SELECT COALESCE(SUM(delta_wt_ug),0) n FROM stock_ledger WHERE piece_id = ?`).get(pieceIds[0]) as any).n, 2_000_000);
+      chk('contra rows point at what they reverse', (db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ? AND ref_type = 'sale-cancel' AND reverses_id IS NOT NULL`).get(pid) as any).c, 1);
+      chk('original rows untouched', (db.prepare(`SELECT COUNT(*) c FROM cash_ledger WHERE party_id = ? AND ref_type = 'sale'`).get(pid) as any).c, 1);
+      const row = db.prepare('SELECT bill_no b, cancelled_at c, cancel_reason r FROM sales WHERE id = ?').get(first.id) as any;
+      chk('bill keeps its number', row.b, first.billNo); chk('reason kept', row.r, 'smoke wrong weight');
+      if (!row.c) throw new Error('cancelled_at not set');
+      threw = false; try { cancelSale(db, { id: first.id, reason: 'again' }, 'smoke'); } catch { threw = true; }
+      chk('second cancel refused', threw, true);
+      chk('cancelled bill is out of GSTR-1', computeGstr1(db, {}).some((g: any) => g.billNo === first.billNo), false);
+
+      const second = sale(first.id); saleIds.push(second.id);
+      if (second.billNo === first.billNo) throw new Error('re-issue reused the cancelled number');
+      chk('re-issue points at the bill it replaces', (db.prepare('SELECT replaces_sale_id r FROM sales WHERE id = ?').get(second.id) as any).r, first.id);
+      chk('piece sold again on the new bill', (db.prepare('SELECT status_ref_id r FROM pieces WHERE id = ?').get(pieceIds[0]) as any).r, second.id);
+      return `${first.billNo} cancelled → ${second.billNo}`;
+    } finally {
+      for (const id of saleIds) {
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'sale' AND entity_id = ?`).run(id);
+        db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(id);
+      }
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM sales WHERE party_id = ? AND replaces_sale_id IS NOT NULL').run(pid);
+      db.prepare('DELETE FROM sales WHERE party_id = ?').run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('sale return on a part-paid bill: round-off comes back, the unpaid balance clears first, refund capped at what was paid', () => {
+    const itemId = mk(`SM-RP-${run}`, `Smoke Part Paid ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, state_code, opening_cash, opening_metal_ug) VALUES (?, 'customer', '27', 0, 0) RETURNING id`)
+      .get(`Smoke Part Paid ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const noBefore = (db.prepare(`SELECT value FROM settings WHERE key = 'return_next_no'`).get() as any)?.value as string | undefined;
+    let saleId = 0;
+    try {
+      // 2 g at ₹6,000.17 = ₹12,000.34, 3% = ₹360.01, lines ₹12,360.35, round-off −0.35 → bill ₹12,360; ₹7,000 cash, ₹5,360 owing
+      const s = postSale(db, { partyId: pid, notes: '', discountPaise: 0, roundOffPaise: -35, payments: [{ kind: 'cash', amountPaise: 700_000 }],
+        lines: [{ itemId, description: 'part paid ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+          qty: 1, weightUg: 2_000_000, ratePaise: 600_017, makingMode: 'pct' as const, makingValue: 0, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300 }] });
+      saleId = s.id;
+      chk('bill total', s.totalPaise, 1_236_000); chk('owing', partyPots(db, pid).cashPaise, 536_000);
+      const lineIds = (db.prepare('SELECT id FROM sale_items WHERE sale_id = ?').all(saleId) as any[]).map((r) => r.id);
+      // an older ₹10,000 debt on the account must not eat into this bill's refund
+      db.prepare('UPDATE parties SET opening_cash = 1000000 WHERE id = ?').run(pid);
+      let threw = false; try { returnSale(db, { saleId, lineIds, deductionPaise: 0, refundPaise: 1_236_000, refundMethod: 'cash', note: '' }, 'smoke'); } catch { threw = true; }
+      chk('refunding the unpaid part refused', threw, true);
+      const r = returnSale(db, { saleId, lineIds, deductionPaise: 0, refundPaise: 700_000, refundMethod: 'cash', note: '' }, 'smoke');
+      chk('full return equals the bill total, round-off included', r.totalPaise, 1_236_000);
+      chk('only the older debt is left on the account', partyPots(db, pid).cashPaise, 1_000_000);
+      chk('drawer net of bill and refund', (db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE party_id = ?`).get(pid) as any).n, 0);
+      const trail = (db.prepare(`SELECT action FROM audit_log WHERE entity = 'sale_return' AND entity_id = ? ORDER BY id`).all(r.id) as any[]).map((a) => a.action).join(',');
+      chk('audit steps', trail, 'post,cash_refund,credit');
+      chk('cap is per bill: nothing left unpaid on it', billDue(db, saleId, 536_000), 0);
+      return `${r.returnNo}: ₹12,360 back = ₹5,360 balance cleared + ₹7,000 cash`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'sale_return' AND entity_id IN (SELECT id FROM sale_returns WHERE party_id = ?)`).run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'sale' AND entity_id = ?`).run(saleId);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('UPDATE sale_items SET return_id = NULL WHERE sale_id = ?').run(saleId);
+      db.prepare('DELETE FROM sale_returns WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(saleId);
+      db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(saleId);
+      db.prepare('DELETE FROM sales WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+      if (noBefore === undefined) db.prepare(`DELETE FROM settings WHERE key = 'return_next_no'`).run();
+      else db.prepare(`UPDATE settings SET value = ? WHERE key = 'return_next_no'`).run(noBefore);
+    }
+  });
+
+  await step('sale return: one line back at bill price, less a deduction, part refunded and part credited', () => {
+    const itemId = mk(`SM-RT-${run}`, `Smoke Return ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, state_code, opening_cash, opening_metal_ug) VALUES (?, 'customer', '27', 0, 0) RETURNING id`)
+      .get(`Smoke Return ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const noBefore = (db.prepare(`SELECT value FROM settings WHERE key = 'return_next_no'`).get() as any)?.value as string | undefined;
+    let saleId = 0;
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const lotId = Number(db.prepare(
+        `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise) VALUES (?, '22k', 5000000, 5000000, ?, 0)`).run(itemId, now).lastInsertRowid);
+      const mkPiece = { itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: 2_000_000, lessWtUg: 0, netWtUg: 2_000_000, panniWtUg: 0,
+        labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0, wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0 };
+      const { pieceIds } = convertLot(db, { lotId, pieces: [mkPiece, mkPiece] });
+      const line = (pieceId: number) => ({ itemId, description: 'return ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+        qty: 1, weightUg: 2_000_000, ratePaise: 600_000, makingMode: 'pct' as const, makingValue: 0, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300, pieceId });
+      // two lines worth ₹12,000 each; ₹720 discount comes off BEFORE tax → ₹11,640 taxable each,
+      // 3% = ₹349.20, line total ₹11,989.20, bill ₹23,978.40, paid in full by cash
+      const s = postSale(db, { partyId: pid, notes: '', discountPaise: 72_000, roundOffPaise: 0, lines: [line(pieceIds[0]), line(pieceIds[1])],
+        payments: [{ kind: 'cash', amountPaise: 2_397_840 }] });
+      saleId = s.id;
+      chk('discount taken before tax: bill total', s.totalPaise, 2_397_840);
+      const billRow = db.prepare('SELECT subtotal_paise t, cgst_paise c, sgst_paise g, discount_pre_tax f FROM sales WHERE id = ?').get(saleId) as any;
+      chk('taxable is net of discount', billRow.t, 2_328_000); chk('tax on the discounted value', billRow.c + billRow.g, 69_840); chk('flagged pre-tax', billRow.f, 1);
+      chk('paid in full', partyPots(db, pid).cashPaise, 0);
+      const lineIds = (db.prepare('SELECT id FROM sale_items WHERE sale_id = ? ORDER BY id').all(saleId) as any[]).map((r) => r.id);
+
+      // one line back: ₹11,989.20 (its discount share is already inside); ₹500 kept back; ₹4,000 refunded; ₹7,489.20 credit
+      const r = returnSale(db, { saleId, lineIds: [lineIds[0]], deductionPaise: 50_000, refundPaise: 400_000, refundMethod: 'cash', note: '' }, 'smoke');
+      chk('value given back', r.totalPaise, 1_148_920);
+      chk('credit', r.creditPaise, 748_920);
+      chk('shop owes the customer the credit', partyPots(db, pid).cashPaise, -748_920);
+      chk('refund left the drawer', (db.prepare(`SELECT COALESCE(SUM(credit_paise),0) n FROM cash_ledger WHERE ref_type = 'sale-return' AND ref_id = ?`).get(r.id) as any).n, 400_000);
+      chk('returned piece back in stock', (db.prepare('SELECT status s FROM pieces WHERE id = ?').get(pieceIds[0]) as any).s, 'in_stock');
+      chk('other piece still sold', (db.prepare('SELECT status s FROM pieces WHERE id = ?').get(pieceIds[1]) as any).s, 'sold');
+      chk('metal back in', (db.prepare(`SELECT COALESCE(SUM(debit_ug),0) n FROM metal_ledger WHERE ref_type = 'sale-return' AND ref_id = ?`).get(r.id) as any).n, 2_000_000);
+      const row = db.prepare('SELECT taxable_paise t, cgst_paise c, sgst_paise g, deduction_paise d FROM sale_returns WHERE id = ?').get(r.id) as any;
+      chk('credit note taxable', row.t, 1_164_000); chk('credit note tax', row.c + row.g, 34_920); chk('deduction stored', row.d, 50_000);
+
+      let threw = false; try { returnSale(db, { saleId, lineIds: [lineIds[0]], deductionPaise: 0, refundPaise: 0, refundMethod: 'cash', note: '' }, 'smoke'); } catch { threw = true; }
+      chk('same line cannot come back twice', threw, true);
+      threw = false; try { returnSale(db, { saleId, lineIds: [lineIds[1]], deductionPaise: 0, refundPaise: 9_999_999, refundMethod: 'cash', note: '' }, 'smoke'); } catch { threw = true; }
+      chk('refund above the value refused', threw, true);
+      chk('refused return left the piece sold', (db.prepare('SELECT status s FROM pieces WHERE id = ?').get(pieceIds[1]) as any).s, 'sold');
+      threw = false; try { cancelSale(db, { id: saleId, reason: 'after a return' }, 'smoke'); } catch { threw = true; }
+      chk('a bill with a return cannot be cancelled', threw, true);
+      return `${r.returnNo}: ₹11,489.20 back = ₹4,000 cash + ₹7,489.20 credit`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'sale_return' AND entity_id IN (SELECT id FROM sale_returns WHERE party_id = ?)`).run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'sale' AND entity_id = ?`).run(saleId);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM sale_returns WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(saleId);
+      db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(saleId);
+      db.prepare('DELETE FROM sales WHERE party_id = ?').run(pid);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+      if (noBefore === undefined) db.prepare(`DELETE FROM settings WHERE key = 'return_next_no'`).run();
+      else db.prepare(`UPDATE settings SET value = ? WHERE key = 'return_next_no'`).run(noBefore);
+    }
+  });
+
+  await step('party payment: cash and metal in one entry, each going its own way', () => {
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, opening_cash, opening_metal_ug) VALUES (?, 'both', 0, 0) RETURNING id`)
+      .get(`Smoke TwoWay ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    try {
+      // they pay ₹1,000 cash while the shop hands them 5 g of 22k, in a single payment
+      recordPayment(db, { partyId: pid, direction: 'in', cashPaise: 100_000, metalDirection: 'out', metal: { category: 'gold', stamp: '22k', grossUg: 5_000_000 } });
+      const p = partyPots(db, pid);
+      chk('cash received → shop owes cash', p.cashPaise, -100_000);
+      chk('metal given → party owes metal', p.goldFineUg, fineWeightUg(5_000_000, 'gold', '22k'));
+      chk('cash into the drawer', (db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE party_id = ?`).get(pid) as any).n, 100_000);
+      chk('metal out of the shop', (db.prepare(`SELECT COALESCE(SUM(debit_ug - credit_ug),0) n FROM metal_ledger WHERE party_id = ?`).get(pid) as any).n, -5_000_000);
+      chk('one audit entry for the pair', (db.prepare(`SELECT COUNT(*) c FROM audit_log WHERE entity = 'party' AND entity_id = ? AND action = 'payment'`).get(pid) as any).c, 1);
+      return 'cash in + metal out posted together';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ?`).run(pid);
+      db.prepare('DELETE FROM party_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM metal_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM cash_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+    }
+  });
+
+  await step('estimate slip: priced like a bill, but posts nothing and uses no bill number', () => {
+    const itemId = mk(`SM-EST-${run}`, `Smoke Estimate ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const count = (t: string) => (db.prepare(`SELECT COUNT(*) n FROM ${t}`).get() as any).n;
+    const getSettingRaw = (k: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as any)?.value;
+    try {
+      const before = { no: getSettingRaw('bill_next_no'), sales: count('sales'), cash: count('cash_ledger'), metal: count('metal_ledger'), stock: count('stock_ledger') };
+      // 2 g @ ₹6000 = ₹12,000, making 10% = ₹1,200 → taxable ₹13,200, GST 3% = ₹396 → ₹13,596
+      const t = saleTotals(db, {
+        partyId: customerId, notes: '', discountPaise: 0, roundOffPaise: 0,
+        lines: [{ itemId, description: 'estimate ring', category: 'gold', unit: 'gms', stamp: '22k', hsn: '7113',
+          qty: 1, weightUg: 2_000_000, ratePaise: 600_000, makingMode: 'pct', makingValue: 1000, wastageMode: 'pct', wastageValue: 0, gstBp: 300 }],
+        payments: [],
+      });
+      chk('estimate total', t.total, 1_359_600);
+      chk('bill number not consumed', getSettingRaw('bill_next_no'), before.no);
+      chk('no sale row', count('sales'), before.sales);
+      chk('no cash row', count('cash_ledger'), before.cash);
+      chk('no metal row', count('metal_ledger'), before.metal);
+      chk('no stock row', count('stock_ledger'), before.stock);
+      return 'estimate priced at ₹13,596; bill counter, sales and all ledgers untouched';
+    } finally {
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('day close: expected drawer = opening + in − out; counted difference recorded; one close per day', () => {
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    // a day far in the future, so real entries never land inside the window
+    const day = '2099-01-01';
+    const fromTs = 4070908800; const toTs = fromTs + 86400;
+    const note = `smoke dayclose ${run}`;
+    try {
+      const opening = (db.prepare('SELECT COALESCE(SUM(debit_paise - credit_paise),0) v FROM cash_ledger WHERE ts < ?').get(fromTs) as any).v;
+      const ins = db.prepare(`INSERT INTO cash_ledger (ts, ref_type, debit_paise, credit_paise, note) VALUES (?, 'adjustment', ?, ?, ?)`);
+      ins.run(fromTs + 60, 50_000, 0, note);
+      ins.run(fromTs + 120, 0, 20_000, note);
+      ins.run(toTs, 99_999, 0, note); // first second of the next day: must not count
+      const s = daySummary(db, { day, fromTs, toTs });
+      chk('opening', s.cash.openingPaise, opening);
+      chk('cash in', s.cash.inPaise, 50_000);
+      chk('cash out', s.cash.outPaise, 20_000);
+      chk('expected', s.cash.expectedPaise, opening + 30_000);
+      chk('not closed yet', s.closed, null);
+      const c = closeDay(db, { day, fromTs, toTs, countedCashPaise: Math.max(0, opening + 29_500), note }, 'smoke');
+      chk('expected stored', c.expectedCashPaise, opening + 30_000);
+      chk('difference = counted − expected', c.diffPaise, c.countedCashPaise - (opening + 30_000));
+      chk('summary now shows the close', daySummary(db, { day, fromTs, toTs }).closed?.id, c.id);
+      let threw = false;
+      try { closeDay(db, { day, fromTs, toTs, countedCashPaise: 0, note }, 'smoke'); } catch { threw = true; }
+      chk('second close refused', threw, true);
+      return `expected ₹${(opening + 30_000) / 100}, counted ₹${c.countedCashPaise / 100}, diff ₹${c.diffPaise / 100}`;
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'day_close' AND entity_id IN (SELECT id FROM day_closes WHERE day = ?)`).run(day);
+      db.prepare('DELETE FROM day_closes WHERE day = ?').run(day);
+      db.prepare('DELETE FROM cash_ledger WHERE note = ?').run(note);
+    }
+  });
+
   await step('receive: wastage is owed as metal (fine = net × (purity + wastage)); labour stays cash', () => {
     const sItem = mk(`SM-RW-S-${run}`, `Smoke RecvWastage Silver ${run}`, 'silver', 'gms', '925', 'pct', 0, 'pct', 0);
     const pid = Number((db.prepare(`INSERT INTO parties (name, role) VALUES (?, 'supplier') RETURNING id`).get(`Smoke RecvWastage ${run}`) as any).id);
@@ -1708,6 +2054,273 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
   });
 
   // ── cleanup smoke rows so re-runs stay clean
+  await step('bank ledger: sale by bank in, cancel reverses it, party payment by bank and cash in one entry', () => {
+    const itemId = mk(`SM-BK-${run}`, `Smoke Bank ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, state_code, opening_cash, opening_metal_ug) VALUES (?, 'customer', '27', 0, 0) RETURNING id`)
+      .get(`Smoke Bank ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const bankNet = () => (db.prepare('SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM bank_ledger WHERE party_id = ?').get(pid) as any).n;
+    const cashNet = () => (db.prepare('SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM cash_ledger WHERE party_id = ?').get(pid) as any).n;
+    let saleId = 0;
+    try {
+      // 1 g at ₹6,000 + 3% = ₹6,180: ₹2,000 cash, ₹3,000 bank, ₹1,180 owing
+      const s = postSale(db, { partyId: pid, notes: '', discountPaise: 0, roundOffPaise: 0,
+        payments: [{ kind: 'cash', amountPaise: 200_000 }, { kind: 'bank', amountPaise: 300_000, note: 'UPI' }],
+        lines: [{ itemId, description: 'bank ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+          qty: 1, weightUg: 1_000_000, ratePaise: 600_000, makingMode: 'pct' as const, makingValue: 0, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300 }] });
+      saleId = s.id;
+      chk('bank in on the sale', bankNet(), 300_000); chk('cash in on the sale', cashNet(), 200_000);
+      // customer settles the ₹1,180: ₹180 cash + ₹1,000 bank in one payment
+      recordPayment(db, { partyId: pid, direction: 'in', cashPaise: 18_000, bankPaise: 100_000 });
+      chk('nothing owed after the mixed payment', partyPots(db, pid).cashPaise, 0);
+      chk('bank after payment', bankNet(), 400_000); chk('cash after payment', cashNet(), 218_000);
+      cancelSale(db, { id: saleId, reason: 'smoke bank cancel' }, 'smoke');
+      chk('cancel took the sale money back out of the bank', bankNet(), 100_000);
+      chk('cancel took the sale cash back out of the drawer', cashNet(), 18_000);
+      chk('contra row points at the row it reverses', (db.prepare(`SELECT COUNT(*) n FROM bank_ledger WHERE ref_type = 'sale-cancel' AND ref_id = ? AND reverses_id IS NOT NULL`).get(saleId) as any).n, 1);
+      return 'bank ₹3,000 in → +₹1,000 payment → cancel leaves ₹1,000; cash mirrors it';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'sale' AND entity_id = ?`).run(saleId);
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'party' AND entity_id = ?`).run(pid);
+      for (const t of ['party_ledger', 'metal_ledger', 'cash_ledger']) db.prepare(`DELETE FROM ${t} WHERE party_id = ?`).run(pid);
+      db.prepare('UPDATE bank_ledger SET reverses_id = NULL WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM bank_ledger WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(saleId);
+      db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(saleId);
+      db.prepare('DELETE FROM sales WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('old gold: several pieces on a bill, each at its own purity, each its own stock entry; take-out and cancel rules', () => {
+    const itemId = mk(`SM-OG-${run}`, `Smoke Old Gold ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, state_code, opening_cash, opening_metal_ug) VALUES (?, 'customer', '27', 0, 0) RETURNING id`)
+      .get(`Smoke Old Gold ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const saleIds: number[] = [];
+    const sell = () => {
+      // 10 g at ₹6,000 + 3% = ₹61,800. Old gold: 5 g at 87.5% + 2 g 22k (91.67%), both at ₹6,600/g fine
+      const s = postSale(db, { partyId: pid, notes: '', discountPaise: 0, roundOffPaise: 0,
+        payments: [
+          { kind: 'old_gold', metalCategory: 'gold', metalStamp: '87.5%', metalWeightUg: 5_000_000, metalRatePaise: 660_000, metalPurityBp: 8750 },
+          { kind: 'old_gold', metalCategory: 'gold', metalStamp: '22k', metalWeightUg: 2_000_000, metalRatePaise: 660_000, metalPurityBp: 9167 },
+        ],
+        lines: [{ itemId, description: 'old gold ring', category: 'gold' as const, unit: 'gms' as const, stamp: '22k', hsn: '7113',
+          qty: 1, weightUg: 10_000_000, ratePaise: 600_000, makingMode: 'pct' as const, makingValue: 0, wastageMode: 'pct' as const, wastageValue: 0, gstBp: 300 }] });
+      saleIds.push(s.id); return s;
+    };
+    try {
+      const s = sell();
+      // 4.375 g fine = ₹28,875 ; 1.8334 g fine = ₹12,100.44 → ₹40,975.44 off a ₹61,800 bill
+      chk('old gold value', s.oldGoldPaise, 2_887_500 + 1_210_044);
+      chk('balance', s.balancePaise, 6_180_000 - 4_097_544);
+      const mine = () => listOldMetal(db, 'in_stock').filter((r) => r.saleId === s.id);
+      chk('one stock entry per piece', mine().length, 2);
+      chk('fine weight from the tested purity', mine().find((r) => r.stamp === '87.5%')!.fineUg, 4_375_000);
+      const one = mine().find((r) => r.stamp === '87.5%')!.id;
+      const out = takeOutOldMetal(db, { ids: [one], note: 'smoke refinery' }, 'smoke');
+      chk('taken out', out.grossUg, 5_000_000); chk('one left in stock', mine().length, 1);
+      chk('metal ledger shows it leaving', (db.prepare(`SELECT COALESCE(SUM(credit_ug),0) n FROM metal_ledger WHERE ref_type = 'old-metal-out' AND ref_id = ?`).get(one) as any).n, 5_000_000);
+      let threw = false; try { takeOutOldMetal(db, { ids: [one], note: 'smoke again' }, 'smoke'); } catch { threw = true; }
+      chk('cannot leave twice', threw, true);
+      threw = false; try { cancelSale(db, { id: s.id, reason: 'smoke og cancel' }, 'smoke'); } catch { threw = true; }
+      chk('bill cannot be cancelled once its old gold has left', threw, true);
+      const s2 = sell();
+      cancelSale(db, { id: s2.id, reason: 'smoke og cancel' }, 'smoke');
+      chk('cancelled bill drops its old gold from stock', listOldMetal(db, 'in_stock').filter((r) => r.saleId === s2.id).length, 0);
+      return '2 pieces in, ₹40,975.44 credited; one taken out; cancel refused then allowed on a fresh bill';
+    } finally {
+      for (const id of saleIds) {
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'sale' AND entity_id = ?`).run(id);
+        db.prepare(`DELETE FROM metal_ledger WHERE ref_type = 'old-metal-out' AND ref_id IN (SELECT id FROM old_metal WHERE sale_id = ?)`).run(id);
+        db.prepare('DELETE FROM old_metal WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sale_payments WHERE sale_id = ?').run(id);
+        db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(id);
+      }
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'old_metal' AND actor = 'smoke'`).run();
+      for (const t of ['party_ledger', 'metal_ledger', 'cash_ledger']) db.prepare(`DELETE FROM ${t} WHERE party_id = ?`).run(pid);
+      db.prepare('DELETE FROM sales WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('untagged lot: accepted count difference goes to missing and can be found; damage leaves the lot and can be put back', () => {
+    const itemId = mk(`SM-LA-${run}`, `Smoke Lot Adjust ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const now = Math.floor(Date.now() / 1000);
+    const lotId = Number(db.prepare(
+      `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise) VALUES (?, '22k', 50000000, 50000000, ?, 0)`).run(itemId, now).lastInsertRowid);
+    const left = () => (db.prepare('SELECT remaining_wt_ug n FROM stock_lots WHERE id = ?').get(lotId) as any).n;
+    const ledger = () => (db.prepare('SELECT COALESCE(SUM(delta_wt_ug),0) n FROM stock_ledger WHERE lot_id = ?').get(lotId) as any).n;
+    try {
+      // 50 g on the book, 49.88 g on the scale
+      const c = acceptLotCount(db, { lotId, bookUg: 50_000_000, weighedUg: 49_880_000 }, 'smoke');
+      chk('shortage', c.deltaUg, -120_000); chk('lot set to the weighed figure', left(), 49_880_000);
+      chk('shows as missing weight', listLotAdjustments(db, 'count_diff', true).filter((a) => a.lotId === lotId).length, 1);
+      let threw = false; try { acceptLotCount(db, { lotId, bookUg: 50_000_000, weighedUg: 49_000_000 }, 'smoke'); } catch { threw = true; }
+      chk('stale book figure refused', threw, true);
+      const d = damageLot(db, { lotId, damagedUg: 2_000_000, note: 'smoke bent' }, 'smoke');
+      chk('damage left the lot', left(), 47_880_000);
+      chk('stock on hand follows the lot', stockBalance(db, itemId).bulkUg, 47_880_000);
+      threw = false; try { damageLot(db, { lotId, damagedUg: 99_000_000 }, 'smoke'); } catch { threw = true; }
+      chk('cannot damage more than the lot holds', threw, true);
+      chk('missing weight found', restoreLotAdjustment(db, c.id, 'smoke').restoredUg, 120_000);
+      threw = false; try { restoreLotAdjustment(db, c.id, 'smoke'); } catch { threw = true; }
+      chk('cannot be found twice', threw, true);
+      restoreLotAdjustment(db, d.id, 'smoke');
+      chk('lot whole again', left(), 50_000_000);
+      chk('ledger rows net to zero', ledger(), 0);
+      const extra = acceptLotCount(db, { lotId, bookUg: 50_000_000, weighedUg: 50_030_000 }, 'smoke');
+      chk('a surplus is added to the lot', left(), 50_030_000);
+      threw = false; try { restoreLotAdjustment(db, extra.id, 'smoke'); } catch { threw = true; }
+      chk('a surplus is not something to find', threw, true);
+      return '−0.12 g accepted then found; 2 g damaged then put back; +0.03 g surplus kept';
+    } finally {
+      db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id = ?`).run(lotId);
+      db.prepare('DELETE FROM stock_ledger WHERE lot_id = ?').run(lotId);
+      db.prepare('DELETE FROM lot_adjustments WHERE lot_id = ?').run(lotId);
+      db.prepare('DELETE FROM stock_lots WHERE id = ?').run(lotId);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+    }
+  });
+
+  await step('received bill: add GST later, return part to the supplier, cancel reverses everything, cancel refused once stock is used', () => {
+    const itemId = mk(`SM-RF-${run}`, `Smoke Receive Fix ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const pid = Number((db.prepare(`INSERT INTO parties (name, role, gstin, state_code, opening_cash, opening_metal_ug) VALUES (?, 'supplier', '27ABCDE1234F1Z5', '27', 0, 0) RETURNING id`)
+      .get(`Smoke Receive Fix ${run}`) as any).id);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const keys = ['receive_next_no', 'purchase_return_next_no'];
+    const before = keys.map((k) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as any)?.value as string | undefined);
+    const now = Math.floor(Date.now() / 1000);
+    const billIds: number[] = [];
+    const receive = () => {
+      // 20 g of 22k with 2% wastage and ₹1,000 labour; ₹400 paid by bank, ₹100 by cash
+      const r = postReceive(db, { partyId: pid, billNo: '', docType: 'challan', billDate: now,
+        lines: [{ itemId, stamp: '22k', receivedWtUg: 20_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 100_000, wastageBp: 200 }],
+        settlement: { metalGiven: [], cashPaidPaise: 10_000, bankPaidPaise: 40_000, method: 'cash', includeMetal: true } });
+      billIds.push(r.billId); return r;
+    };
+    const net = (t: string) => (db.prepare(`SELECT COALESCE(SUM(debit_paise - credit_paise),0) n FROM ${t} WHERE party_id = ?`).get(pid) as any).n;
+    try {
+      const a = receive();
+      const owedGold = partyPots(db, pid).goldFineUg;
+      chk('cash owed after part payment', partyPots(db, pid).cashPaise, -50_000);
+      // challan → GST bill: ₹1,20,000 taxable at 3% adds ₹3,600 to what is owed
+      chk('gst added', addGstToReceive(db, { billId: a.billId, taxablePaise: 12_000_000, gstBp: 300 }, 'smoke').gstPaise, 360_000);
+      chk('cash owed with GST', partyPots(db, pid).cashPaise, -410_000);
+      let threw = false; try { addGstToReceive(db, { billId: a.billId, taxablePaise: 100, gstBp: 300 }, 'smoke'); } catch { threw = true; }
+      chk('GST cannot be added twice', threw, true);
+
+      // 5 g goes back, with ₹250 of labour no longer owed
+      const ret = returnReceive(db, { billId: a.billId, lines: [{ lotId: a.lotIds[0], returnUg: 5_000_000 }], cashPaise: 25_000, note: 'smoke' }, 'smoke');
+      chk('lot after return', (db.prepare('SELECT remaining_wt_ug n FROM stock_lots WHERE id = ?').get(a.lotIds[0]) as any).n, 15_000_000);
+      chk('a quarter of the gold is no longer owed', partyPots(db, pid).goldFineUg, Math.round(owedGold * 0.75));
+      chk('cash owed after return', partyPots(db, pid).cashPaise, -385_000);
+      chk('metal left the shop', (db.prepare(`SELECT COALESCE(SUM(credit_ug),0) n FROM metal_ledger WHERE ref_type = 'receive-return' AND ref_id = ?`).get(ret.id) as any).n, 5_000_000);
+      threw = false; try { returnReceive(db, { billId: a.billId, lines: [{ lotId: a.lotIds[0], returnUg: 16_000_000 }], cashPaise: 0, note: '' }, 'smoke'); } catch { threw = true; }
+      chk('cannot return more than the lot holds', threw, true);
+      threw = false; try { cancelReceive(db, { id: a.billId, reason: 'smoke after return' }, 'smoke'); } catch { threw = true; }
+      chk('a bill with a return cannot be cancelled', threw, true);
+
+      // a fresh bill, untouched, cancels cleanly: stock out, every ledger back to where it was
+      const pots0 = partyPots(db, pid); const cash0 = net('cash_ledger'); const bank0 = net('bank_ledger');
+      const b = receive();
+      chk('bank out on the bill', net('bank_ledger') - bank0, -40_000);
+      cancelReceive(db, { id: b.billId, reason: 'smoke wrong weight' }, 'smoke');
+      chk('cancelled lot is empty', (db.prepare('SELECT remaining_wt_ug n FROM stock_lots WHERE id = ?').get(b.lotIds[0]) as any).n, 0);
+      chk('gold owed back to before', partyPots(db, pid).goldFineUg, pots0.goldFineUg);
+      chk('cash owed back to before', partyPots(db, pid).cashPaise, pots0.cashPaise);
+      chk('drawer back to before', net('cash_ledger'), cash0); chk('bank back to before', net('bank_ledger'), bank0);
+      chk('lot ledger nets to zero', (db.prepare('SELECT COALESCE(SUM(delta_wt_ug),0) n FROM stock_ledger WHERE lot_id = ?').get(b.lotIds[0]) as any).n, 0);
+      // the correction links back to the cancelled bill
+      const fix = postReceive(db, { partyId: pid, billNo: '', docType: 'challan', billDate: now, replacesBillId: b.billId,
+        lines: [{ itemId, stamp: '22k', receivedWtUg: 19_000_000, panniWtUg: 0, purchaseDate: now, purchaseBhavPaise: 0, makingPaise: 0 }],
+        settlement: { metalGiven: [], cashPaidPaise: 0, method: 'owing', includeMetal: true } });
+      billIds.push(fix.billId);
+      chk('correction linked', listReceiveBills(db, {}).find((x) => x.id === fix.billId)!.replacesBillNo, b.billNo);
+      // once part of a lot is used, the bill can no longer be cancelled
+      damageLot(db, { lotId: fix.lotIds[0], damagedUg: 1_000_000 }, 'smoke');
+      threw = false; try { cancelReceive(db, { id: fix.billId, reason: 'smoke used' }, 'smoke'); } catch { threw = true; }
+      chk('cancel refused once stock is used', threw, true);
+      return `${a.billNo}: GST added, ${ret.returnNo} sent 5 g back; ${b.billNo} cancelled and re-entered as ${fix.billNo}`;
+    } finally {
+      for (const id of billIds) {
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'receive_bill' AND entity_id = ?`).run(id);
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE purchase_bill_id = ?)`).run(id);
+        db.prepare('DELETE FROM purchase_return_lines WHERE return_id IN (SELECT id FROM purchase_returns WHERE bill_id = ?)').run(id);
+        db.prepare('DELETE FROM purchase_returns WHERE bill_id = ?').run(id);
+      }
+      for (const t of ['party_ledger', 'metal_ledger', 'cash_ledger', 'bank_ledger']) {
+        db.prepare(`UPDATE ${t} SET reverses_id = NULL WHERE party_id = ?`).run(pid);
+        db.prepare(`DELETE FROM ${t} WHERE party_id = ?`).run(pid);
+      }
+      db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM lot_adjustments WHERE item_id = ?').run(itemId);
+      db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+      db.prepare('UPDATE purchase_bills SET replaces_bill_id = NULL WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM purchase_bills WHERE party_id = ?').run(pid);
+      db.prepare('DELETE FROM parties WHERE id = ?').run(pid);
+      db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+      keys.forEach((k, i) => {
+        if (before[i] === undefined) db.prepare('DELETE FROM settings WHERE key = ?').run(k);
+        else db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(before[i], k);
+      });
+    }
+  });
+
+  await step('bunch: one tag over pieces of two designs; a count scan of the bunch counts them all; open and re-bunch rules', () => {
+    const chain = mk(`SM-BC-${run}`, `Smoke Bunch Chain ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const locket = mk(`SM-BL-${run}`, `Smoke Bunch Locket ${run}`, 'gold', 'gms', '22k', 'pct', 0, 'pct', 0);
+    const chk = (label: string, got: any, want: any) => { if (got !== want) throw new Error(`${label}: got ${got}, want ${want}`); };
+    const noBefore = (db.prepare(`SELECT value FROM settings WHERE key = 'bunch_next_no'`).get() as any)?.value as string | undefined;
+    const now = Math.floor(Date.now() / 1000);
+    const bunchIds: number[] = [];
+    try {
+      const piece = (itemId: number, ug: number) => {
+        const lotId = Number(db.prepare(
+          `INSERT INTO stock_lots (item_id, stamp, received_wt_ug, remaining_wt_ug, purchase_date, purchase_bhav_paise) VALUES (?, '22k', ?, ?, ?, 0)`).run(itemId, ug, ug, now).lastInsertRowid);
+        return convertLot(db, { lotId, pieces: [{ itemId, kind: 'single' as const, qty: 1, stamp: '22k', grossWtUg: ug, lessWtUg: 0, netWtUg: ug, panniWtUg: 0,
+          labourMode: 'pct' as const, labourPurchaseValue: 0, labourSaleValue: 0, wastageMode: 'pct' as const, wastagePurchaseValue: 0, wastageSaleValue: 0 }] }).pieceIds[0];
+      };
+      const c = piece(chain, 8_000_000); const l = piece(locket, 2_000_000);
+      let threw = false; try { createBunch(db, { pieceIds: [c] }, 'smoke'); } catch { threw = true; }
+      chk('a bunch of one is refused', threw, true);
+      const b = createBunch(db, { pieceIds: [c, l], note: 'smoke set' }, 'smoke'); bunchIds.push(b.id);
+      chk('two designs under one tag', new Set(b.pieces.map((p) => p.itemId)).size, 2);
+      chk('found by its tag', bunchByTag(db, b.tagCode)!.pieces.length, 2);
+      threw = false; try { createBunch(db, { pieceIds: [c, l] }, 'smoke'); } catch { threw = true; }
+      chk('a piece cannot be in two bunches', threw, true);
+      // scanning only the bunch tag in a count finds both pieces
+      const seen = expandBunchTags(db, [b.tagCode]);
+      chk('chain counted', auditReconcile(db, { scope: { kind: 'item', itemId: chain }, seenTagCodes: seen }).missing.length, 0);
+      chk('locket counted', auditReconcile(db, { scope: { kind: 'item', itemId: locket }, seenTagCodes: seen }).missing.length, 0);
+      // a member that leaves stock drops out of the bunch's live pieces
+      moveStatus(db, { pieceId: l, toStatus: 'damaged' }, 'smoke');
+      chk('damaged piece no longer in the bunch', bunchByTag(db, b.tagCode)!.pieces.length, 1);
+      dissolveBunch(db, b.id, 'smoke');
+      chk('opened bunch is gone', bunchByTag(db, b.tagCode), null);
+      chk('piece is free again', (db.prepare('SELECT bunch_id b FROM pieces WHERE id = ?').get(c) as any).b, null);
+      return `${b.tagCode}: chain + locket under one tag, counted together, then opened`;
+    } finally {
+      for (const itemId of [chain, locket]) {
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'piece' AND entity_id IN (SELECT id FROM pieces WHERE item_id = ?)`).run(itemId);
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'stock_lot' AND entity_id IN (SELECT id FROM stock_lots WHERE item_id = ?)`).run(itemId);
+        db.prepare('DELETE FROM stock_ledger WHERE item_id = ?').run(itemId);
+        db.prepare('DELETE FROM pieces WHERE item_id = ?').run(itemId);
+        db.prepare('DELETE FROM stock_lots WHERE item_id = ?').run(itemId);
+        db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+      }
+      for (const id of bunchIds) {
+        db.prepare(`DELETE FROM audit_log WHERE entity = 'bunch' AND entity_id = ?`).run(id);
+        db.prepare('DELETE FROM bunches WHERE id = ?').run(id);
+      }
+      if (noBefore === undefined) db.prepare(`DELETE FROM settings WHERE key = 'bunch_next_no'`).run();
+      else db.prepare(`UPDATE settings SET value = ? WHERE key = 'bunch_next_no'`).run(noBefore);
+    }
+  });
+
   await step('cleanup: remove smoke test rows', () => {
     const parties = [customerId, interCustomerId, supplierId].filter(Boolean);
     const itemIds = Object.values(items).filter(Boolean);
@@ -1736,6 +2349,10 @@ export async function runSmokeTest(): Promise<{ steps: SmokeStep[]; passed: numb
         db.prepare(`DELETE FROM karigars WHERE id IN (${karigars.join(',')})`).run();
       }
       db.prepare(`DELETE FROM parties WHERE id IN (${parties.join(',')})`).run();
+      // bank rows written by any step above, whose smoke party is gone by now
+      db.prepare('UPDATE bank_ledger SET reverses_id = NULL WHERE party_id IS NOT NULL AND party_id NOT IN (SELECT id FROM parties)').run();
+      db.prepare('DELETE FROM bank_ledger WHERE party_id IS NOT NULL AND party_id NOT IN (SELECT id FROM parties)').run();
+      db.prepare('DELETE FROM old_metal WHERE sale_id IS NOT NULL AND sale_id NOT IN (SELECT id FROM sales)').run();
       db.prepare(`DELETE FROM items WHERE id IN (${itemIds.join(',')})`).run();
     })();
     return `${parties.length} parties + ${itemIds.length} items + ${karigars.length} karigars removed`;

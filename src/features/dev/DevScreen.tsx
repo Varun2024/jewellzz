@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useMutation } from '@/lib/useAsync';
 import { Sheet, Button, Pill, Progress, Num } from '@/components/ui';
+import { CHANGELOG } from './changelog';
 
 type Step = { name: string; ok: boolean; ms: number; detail?: string };
 type Report = { steps: Step[]; passed: number; failed: number };
@@ -42,6 +43,23 @@ export function DevScreen() {
               <button className="alert__dismiss" onClick={mut.clearError} aria-label="dismiss">×</button>
             </div>
           )}
+        </Sheet>
+
+        <Sheet title="Changelog">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s4)' }}>
+            {CHANGELOG.map((r) => (
+              <section key={r.version}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--s2)' }}>
+                  <span style={{ fontFamily: 'var(--font-display)', fontStyle: 'italic', fontSize: 20 }}>v{r.version}</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>{r.date}</span>
+                  {r.note && <Pill tone="accent">{r.note}</Pill>}
+                </div>
+                <ul style={{ margin: 'var(--s2) 0 0', paddingLeft: 'var(--s4)', fontSize: 'var(--t-sm)', lineHeight: 1.6 }}>
+                  {r.changes.map((c) => <li key={c}>{c}</li>)}
+                </ul>
+              </section>
+            ))}
+          </div>
         </Sheet>
 
         {report && (

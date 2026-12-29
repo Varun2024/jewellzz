@@ -68,6 +68,50 @@
 
 **Trigger to advance / merge:** whole-branch review clean (done), gates green (done). Merge to `main` is a human decision (shared branch).
 
+## Backlog — suggested surfaces (2026-12-25, order not decided)
+
+- [x] **Invoice designer** — sidebar → Invoice design: four templates (ledger / classic / compact / letterhead), paper A5 / A4 / thermal 80 mm, accent colour, typeface, own logo, which columns and details show, footer and terms, live preview drawn by the real PDF renderer. Saved in `settings.invoice_design`; applies to bills and estimates printed afterwards. (2026-12-28)
+- [x] Bill correction — Sale → bills: cancel (contra rows, stock back, bill keeps its number) and correct (cancel, then re-issue with the next number, `replaces_sale_id`). Any staff member. (2026-12-28)
+- [x] Estimate slip — "Estimate only" on the sale screen prints the draft as an ESTIMATE PDF; posts nothing, uses no bill number (2026-12-25)
+- [x] Day close — Reports → Day close: day summary, expected drawer vs counted, one sealed record per day, then backup (2026-12-25)
+- [x] Tag label printing — already existed (`labels.print`, Catalog + Tag flow)
+- [x] Sale return — Sale → bills → return…: whole lines at bill price, optional deduction, refund (cash / bank) and / or credit; credit note `CN-####` (2026-12-28). Not done: part-weight returns, credit notes listed in GSTR-1 / HSN (GSTR-3B is netted).
+- [x] Customer orders — already existed (orders pipeline with advance and status)
+- [ ] Opening stock import from a spreadsheet
+- [x] Share a bill as PDF — "show PDF in folder" after posting (2026-12-25)
+
+## v0.1.1 field feedback (2026-12-28) — built on `feat/suggested-surfaces`, not yet released
+
+Source: two handwritten feedback pages plus the owner's follow-up message. Item 1 (payment / deposit / conversion logic) was withdrawn, then partly revived as item 16.
+
+- [x] 2 · Tag code starts with the design's SKU (`electron/tagcode.ts`)
+- [x] 3 · Panni is typed per tagging session; the global Settings default is removed
+- [x] 4 · Stones on a receive line (carats × ₹/ct, owed as cash; stored on the lot — migration 0016)
+- [x] 5 · Untagged weight on the Tag lot card drops live as pieces are entered
+- [x] 6 · Count also checks untagged lots — weighed vs book, **display only** (posts nothing)
+- [x] 7 · Metal rates are plain type-in boxes (Enter / Tab saves)
+- [x] 8 · Receive: Enter adds a line only from the last input of the last line
+- [x] 9 · Design / supplier / lot pickers are search lists (`components/ui/Picker.tsx`)
+- [x] 10 · New design is a popup (`features/masters/DesignModal.tsx`)
+- [x] 11 · Stamp formula is a setting — Settings → Stamps & purity (`settings.purity.get/set`)
+- [x] 12 · Untagged lots show supplier + bill (Register, Tag, Count)
+- [x] 13 · GST bill on receive needs supplier GSTIN + taxable value + GST %; tax is owed as cash
+- [x] 14 · Changelog on the Dev screen (`features/dev/changelog.ts`)
+- [x] 15 · Every stamp dropdown reads the Settings stamp list (Designs, rates, sale old-gold included)
+- [x] 16 · Party balances cross zero; payments go both ways; conversions follow the source pot's sign
+- [x] 17 · Amounts show as whole rupees; per-gram rates keep paise; 5 decimals for metal only
+- [x] 18 · Party popup (`features/masters/PartyModal.tsx`) from Parties, the party ledger, Receive and Sale
+- [x] 19 · Sale buyer and item boxes open their full list on focus
+- [x] 20 · Catalogue is in the sidebar; design thumbnails show in pickers and on sale lines
+- [x] 21 · Receive bill number auto-fills with a running `RCV-####` when left blank
+
+Follow-ups the same day: one payment can carry cash and metal each in its own direction; the party movement history moved to its own "audit trail" page; the sidebar collapses to icons.
+
+Not done / known limits:
+- GST paid on received bills is recorded on the bill and the party ledger but is **not** fed into GSTR-3B input credit (that still reads the old `purchases` table).
+- The count check on untagged lots does not post a correction.
+- Smoke no longer writes invoice / estimate PDFs; `printSaleInvoice` and `printEstimate` are covered only by hand.
+
 ## Skipped forever (unless explicitly revived)
 
 - LAN/multi-user
