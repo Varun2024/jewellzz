@@ -64,8 +64,8 @@ function linesFrom(d: ReceiveBillDetail, items: Item[]): LineDraft[] {
   });
 }
 
-export function ReceiveFlow({ onDone, correct }: { onDone: () => void; correct?: ReceiveBillDetail }) {
-  const [partyId, setPartyId] = useState<number | null>(correct?.bill.partyId ?? null);
+export function ReceiveFlow({ onDone, correct, initialPartyId }: { onDone: () => void; correct?: ReceiveBillDetail; initialPartyId?: number }) {
+  const [partyId, setPartyId] = useState<number | null>(correct?.bill.partyId ?? initialPartyId ?? null);
   // a number the shop issued itself is not carried over: the corrected bill takes the next one
   const [billNo, setBillNo] = useState(correct && !/^RCV-\d+$/.test(correct.bill.billNo) ? correct.bill.billNo : '');
   const [date, setDate] = useState(() => (correct ? new Date(correct.bill.billDate * 1000).toLocaleDateString('en-CA') : todayIso()));

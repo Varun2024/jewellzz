@@ -8,12 +8,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   HomeIcon,
-  SaleIcon, StockIcon, CatalogIcon, LedgersIcon, PartiesIcon, ReportsIcon,
+  SaleIcon, StockIcon, CatalogIcon, LedgersIcon, PartiesIcon, ReportsIcon, JobsIcon, KarigarIcon,
   SettingsIcon, BackupIcon, DevIcon,
 } from '@/components/icons/nav';
 import { CH, invoke } from '@/lib/ipc';
 import type { MetalRate } from '@shared/ipc';
 import { PartiesLedger } from '@/features/stock/PartiesLedger';
+import { STOCK_OPEN_KEY, SALE_OPEN_KEY } from '@/features/stock/useScanner';
 import '@/features/stock/stock.css';
 import { ItemsScreen } from '@/features/items/ItemsScreen';
 import { StockWorkspace } from '@/features/stock/StockWorkspace';
@@ -55,6 +56,8 @@ const NAV = [
   { key: 'stock',    label: 'Stock',       shortcut: 'F4',  icon: StockIcon },
   { key: 'catalog',  label: 'Catalogue',   shortcut: '',    icon: CatalogIcon },
   { key: 'parties',  label: 'Parties',     shortcut: '',    icon: PartiesIcon },
+  { key: 'jobs',     label: 'Jobs',        shortcut: '',    icon: JobsIcon },
+  { key: 'karigar',  label: 'Workshop',    shortcut: 'F8',  icon: KarigarIcon },
   { key: 'ledgers',  label: 'Ledgers',     shortcut: 'F5',  icon: LedgersIcon, ownerOnly: true },
   { key: 'audit',    label: 'Audit trail', shortcut: '',    icon: LedgersIcon, ownerOnly: true },
   { key: 'invoice',  label: 'Invoice design', shortcut: '', icon: ReportsIcon, ownerOnly: true, foot: true },
@@ -231,7 +234,7 @@ export function Shell({
 
         <div className="app-side-foot">
           <div className="estd">Est. 2026</div>
-          <div className="ver">v0.1.2 · offline</div>
+          <div className="ver">v0.1.3 · offline</div>
         </div>
       </aside>
 
@@ -290,7 +293,7 @@ export function Shell({
         <main style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
           <div key={active} className="ds-v2 screen-enter" style={{ height: '100%' }}>
             {/* screens wait for the shop's stamp/purity table, so no dropdown or fine weight is built on defaults */}
-            {purityReady && <Screen area={active} me={me} onOpenCounter={() => go('sale')} />}
+            {purityReady && <Screen area={active} me={me} onOpenCounter={() => go('sale')} go={go} />}
           </div>
         </main>
 
@@ -356,8 +359,8 @@ function HintKey({ keys, label }: { keys: string[]; label: string }) {
   );
 }
 
-function Screen({ area, me, onOpenCounter }: {
-  area: NavKey; me: CurrentUser; onOpenCounter: () => void;
+function Screen({ area, me, onOpenCounter, go }: {
+  area: NavKey; me: CurrentUser; onOpenCounter: () => void; go: (key: NavKey) => void;
 }) {
   switch (area) {
     case 'home':     return <HomeScreen me={me} onOpenCounter={onOpenCounter} />;
@@ -365,7 +368,14 @@ function Screen({ area, me, onOpenCounter }: {
     case 'purchase': return <PurchaseScreen />;
     case 'stock':    return <StockWorkspace />;
     case 'ledgers':  return <LedgersScreen />;
-    case 'parties':  return <div className="jz" style={{ padding: 'var(--container-pad)' }}><PartiesLedger /></div>;
+    case 'parties':  return (
+      <div className="jz" style={{ padding: 'var(--container-pad)' }}>
+        {/* a supplier's bill is entered in Stock → Receive, a customer's on the Sale screen: hand the party over and go there */}
+        <PartiesLedger
+          onNewBill={(partyId) => { sessionStorage.setItem(STOCK_OPEN_KEY, JSON.stringify({ mode: 'receive', partyId })); go('stock'); }}
+          onNewSale={(partyId) => { sessionStorage.setItem(SALE_OPEN_KEY, String(partyId)); go('sale'); }} />
+      </div>
+    );
     case 'items':    return <ItemsScreen />;
     case 'catalog':  return <CatalogScreen />;
     case 'audit':    return <AuditScreen />;

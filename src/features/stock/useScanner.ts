@@ -1,7 +1,11 @@
 import { useCallback, useRef } from 'react';
 import type { KeyboardEvent } from 'react';
 
-export type StockMode = 'register' | 'receive' | 'tag' | 'count' | 'parties' | 'old' | 'damaged';
+export type StockMode = 'register' | 'receive' | 'tag' | 'count' | 'old' | 'damaged' | 'guide';
+/** sessionStorage key another screen sets to open Stock on a given mode once (e.g. Parties → New bill). */
+export const STOCK_OPEN_KEY = 'jewelzz.stock.open';
+/** Same idea for the Sale screen: a party id to start the bill with (Parties → New sale bill). */
+export const SALE_OPEN_KEY = 'jewelzz.sale.open';
 
 export type ScanState = { buf: string; lastTs: number };
 

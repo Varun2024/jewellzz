@@ -83,7 +83,7 @@ export const CH = {
   ratesDelete: 'rates.delete',
   // pipelines — approval / repair / order
   approvalCreate: 'approval.create',
-  approvalResolve: 'approval.resolve',
+  approvalReturn: 'approval.return',
   approvalsList: 'approvals.list',
   repairCreate: 'repair.create',
   repairStatus: 'repair.status',
@@ -93,6 +93,9 @@ export const CH = {
   orderAdvance: 'order.advance',
   orderStatus: 'order.status',
   ordersList: 'orders.list',
+  orderUpdate: 'order.update',
+  orderPhotosPick: 'order.photos.pick',
+  orderPhotoDelete: 'order.photo.delete',
   // refining
   refiningSend: 'refining.send',
   refiningReceive: 'refining.receive',

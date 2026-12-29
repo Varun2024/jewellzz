@@ -5,6 +5,33 @@ export interface Release { version: string; date: string; note?: string; changes
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.1.3', date: '2026-12-30',
+    note: 'back up before installing',
+    changes: [
+      'Sale totals read Bill value, Discount, Subtotal (taxable), GST, Round-off, Grand total — on screen and on the printed bill.',
+      'Round-off fills itself to the nearest rupee; type a figure to override it.',
+      'GST can be included in the rates on a sale, and the value on a received GST bill can be typed with or without GST.',
+      'The up / down arrows are gone from number boxes.',
+      'Returns: a refund is capped at what was paid on that bill; the unpaid part is cleared first, and a full return includes the bill\'s round-off.',
+      'Audit trail shows a sale, a cancel and a return step by step (bill, cash in, bank in, old gold in), with amounts in rupees.',
+      'Bank / UPI money has its own ledger. Payments, receives, repairs, order advances and karigar labour take cash and bank as separate amounts.',
+      'Parties and Ledgers are in the sidebar. Parties is no longer inside Stock; it starts a sale bill for a customer and a received bill for a supplier.',
+      'Old gold and silver: several pieces on one bill, each at its own purity, each kept as its own stock entry until it is taken out.',
+      'Count has separate sessions for tagged pieces and untagged lots. A small weight difference on a lot can be accepted; a shortage waits under Missing stock.',
+      'Damage can be written off an untagged lot, and damaged stock has its own page.',
+      'Received bills can be cancelled, corrected, returned in part, or turned into a GST bill later.',
+      'Stones on a received line can be counted by carat, gram or piece, with shape, colour and clarity.',
+      'Bunch tags: one tag over several tagged pieces of different designs, scanned as all of them.',
+      'A sale line typed in without a tag now comes off an untagged lot, shown on the line.',
+      'Bills can print straight to a printer, without the preview window (Settings → Printing).',
+      'Invoice design: save your own named templates and switch between them.',
+      'Workshop: metal is issued to a karigar out of stock, finished work comes back as a new lot to tag, and each karigar has a metal and a labour account.',
+      'Jobs: approvals send out scanned pieces, repairs and orders are cards, and an order records metal, stones, size and pictures.',
+      'Every list in the app has one design: descriptions wrap cleanly, figures stay on one line, and row buttons no longer touch the row lines.',
+      'Stock → How it flows: a one-page picture of how stock comes in, moves and goes out, and where each move is recorded.',
+    ],
+  },
+  {
     version: '0.1.2', date: '2026-12-28',
     changes: [
       'Tag codes now start with the design\'s own SKU instead of an acronym of its name.',

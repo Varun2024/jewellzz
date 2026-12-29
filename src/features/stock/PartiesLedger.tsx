@@ -93,7 +93,8 @@ function MiniChips({ pots }: { pots: PartyPots }) {
   );
 }
 
-export function PartiesLedger({ onNewBill }: { onNewBill?: () => void }) {
+/** onNewBill opens a stock-in bill for a supplier; onNewSale opens a sale bill for a customer. */
+export function PartiesLedger({ onNewBill, onNewSale }: { onNewBill?: (partyId: number) => void; onNewSale?: (partyId: number) => void }) {
   const [partyId, setPartyId] = useState<number | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [query, setQuery] = useState('');
@@ -139,7 +140,7 @@ export function PartiesLedger({ onNewBill }: { onNewBill?: () => void }) {
           <div className="plist">
             <div className="psearch">
               <input aria-label="Search parties" placeholder="🔍 search parties…" value={query} onChange={(e) => setQuery(e.target.value)} />
-              <button className="act" style={{ marginTop: 8, width: '100%' }} onClick={() => setModal('new')}>＋ New party</button>
+              <button className="act act--go" style={{ marginTop: 8, width: '100%' }} onClick={() => setModal('new')}>＋ New party</button>
             </div>
             <div className="plist-scroll">
               {parties.loading && <div className="jz-state">Loading…</div>}
@@ -172,18 +173,7 @@ export function PartiesLedger({ onNewBill }: { onNewBill?: () => void }) {
                     <span style={{ display: 'inline-flex', gap: 4 }}>
                       Movements —
                       {(['all', 'gold', 'silver', 'cash'] as LedgerView[]).map((v) => (
-                        <button
-                          key={v}
-                          onClick={() => setView(v)}
-                          aria-pressed={view === v}
-                          style={{
-                            border: '1px solid var(--line, var(--border))',
-                            background: view === v ? 'var(--accent, #B8892E)' : 'transparent',
-                            color: view === v ? '#fff' : 'inherit',
-                            borderRadius: 6, padding: '1px 8px', font: 'inherit', fontSize: 12,
-                            cursor: 'pointer', textTransform: 'capitalize',
-                          }}
-                        >{v}</button>
+                        <button key={v} className={`chipbtn${view === v ? ' on' : ''}`} onClick={() => setView(v)} aria-pressed={view === v}>{v}</button>
                       ))}
                     </span>
                     <span>append-only · reversal = contra row</span>
@@ -218,7 +208,9 @@ export function PartiesLedger({ onNewBill }: { onNewBill?: () => void }) {
                 </div>
 
                 <div className="acts">
-                  {onNewBill && <button className="act" onClick={onNewBill}>＋ New bill (receive)</button>}
+                  {/* the bill a party gets depends on who they are: a customer is sold to, a supplier is received from */}
+                  {onNewSale && selected.role !== 'supplier' && <button className="act act--go" onClick={() => onNewSale(selected.id)}>＋ New sale bill</button>}
+                  {onNewBill && selected.role !== 'customer' && <button className={`act${selected.role === 'supplier' ? ' act--go' : ''}`} onClick={() => onNewBill(selected.id)}>＋ New received bill</button>}
                   <button className={`act${panel === 'deposit' ? ' on' : ''}`} aria-pressed={panel === 'deposit'}
                     onClick={() => setPanel(panel === 'deposit' ? null : 'deposit')}>Record deposit</button>
                   <button className={`act${panel === 'payment' ? ' on' : ''}`} aria-pressed={panel === 'payment'}

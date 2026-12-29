@@ -26,6 +26,7 @@ export type DraftLine = {
   stoneValue: number;          // ₹ — value of a stone carried by a tagged piece; 0 when none
   hasStone?: boolean;          // the scanned piece carries a stone → show its editable value on the line
   pieceId?: number;            // set only by tag-scan; carried into the payload so postSale flips the piece to sold
+  lotId?: number;              // an untagged line drawn from this lot: postSale takes the line's weight off it
 };
 
 // rate lookup keyed as `${category}|${stamp}` → rate ₹/g (rupees, not paise)
@@ -86,6 +87,8 @@ export function toLineInput(l: DraftLine): SaleLineInput {
     gstBp: Math.round(l.gstPct * 100),
     ...(l.stoneValue > 0 ? { stonePaise: rupeesToPaise(l.stoneValue) } : {}),
     ...(l.pieceId !== undefined ? { pieceId: l.pieceId } : {}),
+    // a line is a tagged piece or loose weight from a lot, never both
+    ...(l.pieceId === undefined && l.lotId !== undefined ? { lotId: l.lotId } : {}),
   };
 }
 

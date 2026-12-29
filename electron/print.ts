@@ -185,7 +185,7 @@ function totalRows(sale: Row): TotalRow[] {
     if (!incl) rows.push({ label: 'Bill value', val: p(sale.subtotal_paise + sale.discount_paise) });
     rows.push({ label: 'Discount', val: `- ${p(sale.discount_paise)}` });
   }
-  rows.push({ label: incl ? 'Taxable value' : 'Subtotal', val: p(sale.subtotal_paise) });
+  rows.push({ label: 'Subtotal (taxable)', val: p(sale.subtotal_paise) });
   if (sale.cgst_paise) rows.push({ label: 'CGST', val: p(sale.cgst_paise) });
   if (sale.sgst_paise) rows.push({ label: 'SGST', val: p(sale.sgst_paise) });
   if (sale.igst_paise) rows.push({ label: 'IGST', val: p(sale.igst_paise) });
@@ -193,8 +193,8 @@ function totalRows(sale: Row): TotalRow[] {
   if (sale.round_off_paise) rows.push({ label: 'Round-off', val: p(sale.round_off_paise) });
   rows.push({ label: 'GRAND TOTAL', val: p(sale.total_paise), kind: 'grand' });
   if (sale.paid_cash_paise) rows.push({ label: 'Paid (cash)', val: p(sale.paid_cash_paise) });
-  if (sale.paid_bank_paise) rows.push({ label: 'Paid (bank)', val: p(sale.paid_bank_paise) });
-  if (sale.old_gold_value_paise) rows.push({ label: 'Old-gold credit', val: p(sale.old_gold_value_paise) });
+  if (sale.paid_bank_paise) rows.push({ label: 'Paid (bank / UPI)', val: p(sale.paid_bank_paise) });
+  if (sale.old_gold_value_paise) rows.push({ label: 'Old gold / silver', val: p(sale.old_gold_value_paise) });
   if (sale.balance_paise) rows.push({ label: 'BALANCE', val: p(sale.balance_paise), kind: 'strong' });
   return rows;
 }
@@ -337,7 +337,7 @@ function drawPage(doc: PDFKit.PDFDocument, d: InvoiceData, opts: RenderOpts, des
   const right = (h: string, w: number, cell: (l: Row) => string): Col => ({ h, w: w * k, align: 'right', cell });
   const fixed: Col[] = [
     right('Qty', 18, (l) => String(l.qty || '')),
-    right('Wt', 42, wtText),
+    right('Weight', 42, wtText),
     right('Rate', 42, (l) => p(l.rate_paise)),
     ...(design.show.making ? [right('Making', 40, (l) => p(l.making_paise + l.wastage_paise))] : []),
     ...(design.show.taxColumns ? [
@@ -413,7 +413,7 @@ function drawPage(doc: PDFKit.PDFDocument, d: InvoiceData, opts: RenderOpts, des
 
   if (og.length) {
     y += 6 * k;
-    y = section('old-gold received', y);
+    y = section('old gold / silver received', y);
     doc.font(F.r).fontSize(fz(7)).fillColor(INK);
     for (const o of og) {
       doc.text(ogText(o), M, y, { lineBreak: false });

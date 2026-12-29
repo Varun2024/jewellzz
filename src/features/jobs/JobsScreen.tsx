@@ -1,8 +1,5 @@
-/* Jobs — 3-tab wrapper (Approvals / Repairs / Orders). Ported to v2 Tabs.
- *
- * The sub-tab files still use v1 CSS classes — porting them is a follow-up
- * before the v1 deletion pass.
- */
+/* Jobs — work that is promised to a customer: pieces out on approval, repairs taken in, and
+ * pieces made to order. Ledger and stock work is in electron/pipelines.ts. */
 
 import { useState } from 'react';
 import { ApprovalsTab } from './ApprovalsTab';

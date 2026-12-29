@@ -177,26 +177,107 @@
   100% { background: var(--accent); }
 }
 
-/* --- Table (a wrapper for rows) --------------------------- */
-.ds-v2 .table       { width: 100%; border-collapse: collapse; }
+/* --- Table: ledger rows ------------------------------------
+ * One table design for the whole app. It is built around four rules:
+ *
+ *  1. The text column is never crushed. A table has fixed-width columns (numbers, dates, actions)
+ *     and one free column for words. That free column keeps a readable minimum width; when the
+ *     window is too narrow the table grows and its container scrolls sideways, instead of breaking
+ *     a sentence into a stack of two-word lines.
+ *  2. Words wrap well, figures never wrap. Sentences break on whole words with no stray last
+ *     word; amounts, weights, dates and codes stay on one line.
+ *  3. Rows breathe. A row is as tall as its content plus padding, so a button or an input inside
+ *     it never touches the line above or below.
+ *  4. Controls in a row are filled, not outlined. An outlined button next to a row rule reads as
+ *     two lines colliding; a soft filled one reads as a button.
+ */
+.ds-v2 .table {
+  width: 100%;
+  border-collapse: separate;   /* separate + 0 spacing: row rules stay crisp, cell backgrounds do not bleed */
+  border-spacing: 0;
+  font-size: var(--t-base);
+}
+/* rule 1: the container scrolls sideways (skipped where a search list must be free to drop out of it) */
+.ds-v2 :has(> .table):not(:has(.pk)) { overflow-x: auto; flex-shrink: 0; }  /* never becomes a second up-down scroller */
+
 .ds-v2 .table thead th {
   text-align: left;
-  font-size: var(--t-sm);
+  vertical-align: bottom;
+  white-space: nowrap;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-mute);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: var(--s2) var(--s3);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  letter-spacing: 0.06em;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--surface-hi);
 }
+/* rule 1: the one column with no set width is the free text column */
+.ds-v2 .table thead th:not([style*="width"]):not(:has(~ th:not([style*="width"]))):not(th:not([style*="width"]) ~ *) { min-width: 180px; }
+
 .ds-v2 .table tbody td {
-  padding: 0 var(--s3);
-  height: var(--row-h);
-  border-bottom: 1px solid var(--border);
+  padding: 11px 14px;
+  height: auto;
+  line-height: 1.45;
   vertical-align: middle;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;          /* rule 2: dates, codes, figures and pills stay on one line … */
 }
-.ds-v2 .table .num { text-align: right; }
+/* … and only the free text column wraps: a cell wraps when its column's header has no set width.
+   CSS cannot follow a column by itself, so the rule is spelled out per column position. */
+.ds-v2 .table:has(> thead th:nth-child(1):not([style*="width"])) > tbody > tr > td:nth-child(1),
+.ds-v2 .table:has(> thead th:nth-child(2):not([style*="width"])) > tbody > tr > td:nth-child(2),
+.ds-v2 .table:has(> thead th:nth-child(3):not([style*="width"])) > tbody > tr > td:nth-child(3),
+.ds-v2 .table:has(> thead th:nth-child(4):not([style*="width"])) > tbody > tr > td:nth-child(4),
+.ds-v2 .table:has(> thead th:nth-child(5):not([style*="width"])) > tbody > tr > td:nth-child(5),
+.ds-v2 .table:has(> thead th:nth-child(6):not([style*="width"])) > tbody > tr > td:nth-child(6),
+.ds-v2 .table:has(> thead th:nth-child(7):not([style*="width"])) > tbody > tr > td:nth-child(7),
+.ds-v2 .table:has(> thead th:nth-child(8):not([style*="width"])) > tbody > tr > td:nth-child(8),
+.ds-v2 .table:has(> thead th:nth-child(9):not([style*="width"])) > tbody > tr > td:nth-child(9),
+.ds-v2 .table:has(> thead th:nth-child(10):not([style*="width"])) > tbody > tr > td:nth-child(10),
+.ds-v2 .table:has(> thead th:nth-child(11):not([style*="width"])) > tbody > tr > td:nth-child(11),
+.ds-v2 .table:has(> thead th:nth-child(12):not([style*="width"])) > tbody > tr > td:nth-child(12) {
+  white-space: normal;
+  text-wrap: pretty;            /* no single word left alone on the last line */
+  overflow-wrap: break-word;
+}
+/* a cell spanning the row (an opened detail) always wraps */
+.ds-v2 .table td[colspan] { white-space: normal; }
+.ds-v2 .table tbody tr:last-child td { border-bottom: 0; }
+.ds-v2 .table tbody tr:hover td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.ds-v2 .table th:first-child, .ds-v2 .table td:first-child { padding-left: 18px; }
+.ds-v2 .table th:last-child,  .ds-v2 .table td:last-child  { padding-right: 18px; }
+
+/* rule 2: figures */
+.ds-v2 .table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ds-v2 .table td[style*="font-mono"], .ds-v2 .table td .pill { white-space: nowrap; }
+/* a second, quieter line under the main text of a cell */
+.ds-v2 .table .t-sub { display: block; margin-top: 2px; font-size: var(--t-xs); color: var(--text-mute); }
+/* opt-in: keep a long note to one line with an ellipsis (put the full text in title) */
+.ds-v2 .table .t-clip { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* rule 4: controls inside a row */
+.ds-v2 .table .btn:not(.btn--primary):not(.btn--link) {
+  height: 28px;
+  padding: 0 12px;
+  font-size: var(--t-sm);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.ds-v2 .table .btn:not(.btn--primary):not(.btn--link):hover:not(:disabled) { background: color-mix(in srgb, var(--text) 13%, transparent); border-color: transparent; }
+.ds-v2 .table .btn.btn--danger { background: color-mix(in srgb, var(--neg) 10%, transparent); color: var(--neg); }
+.ds-v2 .table .btn.btn--danger:hover:not(:disabled) { background: color-mix(in srgb, var(--neg) 18%, transparent); }
+.ds-v2 .table .btn--primary { height: 28px; padding: 0 12px; font-size: var(--t-sm); }
+.ds-v2 .table .btn-row { flex-wrap: nowrap; }
+/* the actions of a row stay in view: when the table is wider than its container and scrolls
+   sideways, the last column (the one holding the row's buttons) stays pinned to the right edge */
+.ds-v2 .table:has(.btn-row) > thead th:last-child,
+.ds-v2 .table > tbody > tr > td:last-child:has(.btn-row) { position: sticky; right: 0; }
+.ds-v2 .table > tbody > tr > td:last-child:has(.btn-row) { background: var(--surface); }
+.ds-v2 .table > tbody > tr:hover > td:last-child:has(.btn-row) { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.ds-v2 .table .input { height: 30px; }
+.ds-v2 .table input[type='checkbox'] { width: 16px; height: 16px; vertical-align: middle; }
 
 /* --- Field (label + input + hint) ------------------------- */
 .ds-v2 .field { display: flex; flex-direction: column; gap: var(--s1); }
@@ -831,3 +912,57 @@ dialog.ds-v2.modal::backdrop { background: rgba(20, 18, 16, 0.46); }
 .ds-v2 .inv-own span { font-size: var(--t-xs); color: var(--text-mute); }
 .ds-v2 .inv-own:hover, .ds-v2 .inv-own:focus-visible { border-color: var(--accent); }
 .ds-v2 .inv-own.on { border-color: var(--accent); background: var(--surface-hi); }
+
+/* workshop: karigar list rows */
+.ds-v2 .ws-row { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--border);
+  background: none; cursor: pointer; font: inherit; text-align: left; }
+.ds-v2 .ws-row:hover, .ds-v2 .ws-row:focus-visible { background: var(--surface-hi); }
+.ds-v2 .ws-row.on { background: var(--surface-hi); box-shadow: inset 3px 0 0 var(--accent); }
+.ds-v2 .ws-row__name { font-weight: 500; }
+.ds-v2 .ws-row__chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+/* --- button modifiers: a compact size for rows of actions, and a destructive tone ---------- */
+.ds-v2 .btn--sm { height: 30px; padding: 0 var(--s3); font-size: var(--t-sm); }
+.ds-v2 .btn--danger { color: var(--neg); }
+.ds-v2 .btn--danger:hover { border-color: var(--neg); background: color-mix(in srgb, var(--neg) 7%, var(--surface)); }
+.ds-v2 .btn-row { display: inline-flex; gap: var(--s2); flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+
+/* --- job cards: one job per card, read top to bottom (who / what / facts / money / actions) -- */
+.ds-v2 .job-list { display: flex; flex-direction: column; gap: var(--s3); }
+.ds-v2 .job-card { border: 1px solid var(--border); border-radius: var(--radius-2, 10px); background: var(--surface); overflow: hidden; }
+.ds-v2 .job-card--closed { opacity: 0.72; }
+.ds-v2 .job-card__head { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); }
+.ds-v2 .job-card__slip { font-family: var(--font-mono); font-weight: 600; }
+.ds-v2 .job-card__who { font-weight: 600; }
+.ds-v2 .job-card__sub { font-size: var(--t-sm); color: var(--text-mute); }
+.ds-v2 .job-card__body { display: flex; gap: var(--s4); padding: var(--s3) var(--s4); align-items: flex-start; }
+.ds-v2 .job-card__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.ds-v2 .job-card__title { font-size: var(--t-lg); font-weight: 600; line-height: 1.25; }
+.ds-v2 .job-card__spec { font-size: var(--t-sm); color: var(--text-mute); white-space: pre-wrap; }
+.ds-v2 .job-card__foot { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; padding: var(--s3) var(--s4); border-top: 1px solid var(--border); background: var(--surface-hi); }
+.ds-v2 .job-card__foot .spacer { flex: 1; }
+
+.ds-v2 .job-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s3) var(--s4); margin: 0; }
+.ds-v2 .job-fact dt { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-mute); margin-bottom: 2px; }
+.ds-v2 .job-fact dd { margin: 0; font-size: var(--t-base); }
+.ds-v2 .job-fact dd small { display: block; font-size: var(--t-xs); color: var(--text-mute); }
+.ds-v2 .job-fact--num dd { font-family: var(--font-mono); font-size: var(--t-lg); }
+.ds-v2 .job-fact--warn dd { color: var(--neg); font-weight: 600; }
+
+.ds-v2 .job-money { display: flex; gap: var(--s5); flex-wrap: wrap; padding: var(--s3) var(--s4); border: 1px dashed var(--border); border-radius: var(--radius-1); margin: 0; }
+
+/* where a job stands: done steps filled, the current one ringed */
+.ds-v2 .job-steps { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-xs); color: var(--text-mute); margin-left: auto; }
+.ds-v2 .job-steps span { display: inline-flex; align-items: center; gap: 6px; }
+.ds-v2 .job-steps span::before { content: ''; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--border-strong); background: transparent; }
+.ds-v2 .job-steps span + span { padding-left: 12px; border-left: 1px solid var(--border); }
+.ds-v2 .job-steps .done::before { background: var(--accent); border-color: var(--accent); }
+.ds-v2 .job-steps .now { color: var(--text); font-weight: 600; }
+.ds-v2 .job-steps .now::before { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+
+.ds-v2 .job-photos { display: flex; gap: 6px; flex-wrap: wrap; width: 176px; flex: none; }
+.ds-v2 .job-photo { width: 84px; height: 84px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-1); overflow: hidden; background: var(--surface-hi); cursor: pointer; position: relative; }
+.ds-v2 .job-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ds-v2 .job-photo--first { width: 176px; height: 132px; }
+.ds-v2 .job-photo--none { display: flex; align-items: center; justify-content: center; font-size: var(--t-xs); color: var(--text-mute); cursor: default; }
+.ds-v2 .job-photo__x { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer; line-height: 1; }

@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { ugPerUnit, UG_PER_GRAM } from '../shared/weight';
 import type { SaleInput, PurchaseInput, SaleLineInput, PurchaseLineInput } from '../shared/ipc';
 import { oldGoldValuePaise } from '../shared/sale';
+import { closeApprovalOnSale } from './pipelines';
 
 // ponytail: money math kept as ints throughout. `Math.round` at each division; MVP doesn't hit BigInt-scale amounts.
 
@@ -260,6 +261,8 @@ function releaseSoldStock(db: Database.Database, l: SaleLineInput, saleId: numbe
        WHERE id = ? AND status = 'in_stock' AND active = 1`).run(saleId, p.id);
     if (r.changes !== 1) throw new Error(`piece ${p.tag_code} was sold concurrently`);
     insLedger.run(p.item_id, null, p.id, saleId, -p.gross_wt_ug, -p.qty, `sale ${billNo} ${p.tag_code}`);
+    // a piece billed while out on approval closes that line of the approval slip
+    closeApprovalOnSale(db, p.id, saleId);
     return;
   }
   const lot = db.prepare('SELECT id, item_id, remaining_wt_ug FROM stock_lots WHERE id = ?').get(l.lotId) as
