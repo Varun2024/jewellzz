@@ -8,7 +8,9 @@ import {
   Sheet, Button, Tabs, Field, Rupee, Pill, Progress, Empty, Weight, InlineAlert,
 } from '@/components/ui';
 
-type Tab = 'registers' | 'gstr1' | 'gstr3b' | 'hsn' | 'ageing';
+import { DayCloseTab } from './DayCloseTab';
+
+type Tab = 'dayclose' | 'registers' | 'gstr1' | 'gstr3b' | 'hsn' | 'ageing';
 
 function toTs(v: string): number | undefined {
   if (!v) return undefined;
@@ -29,6 +31,7 @@ export function ReportsScreen() {
           value={tab}
           onChange={setTab}
           tabs={[
+            { value: 'dayclose',  label: 'Day close' },
             { value: 'registers', label: 'Registers' },
             { value: 'gstr1',     label: 'GSTR-1' },
             { value: 'gstr3b',    label: 'GSTR-3B' },
@@ -37,13 +40,14 @@ export function ReportsScreen() {
           ]}
         />
 
-        <div style={{ display: 'grid', gridTemplateColumns: '160px 160px 1fr', gap: 'var(--s3)', alignItems: 'end' }}>
+        {tab !== 'dayclose' && <div style={{ display: 'grid', gridTemplateColumns: '160px 160px 1fr', gap: 'var(--s3)', alignItems: 'end' }}>
           <Field label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           <Field label="To"   type="date" value={to}   onChange={(e) => setTo(e.target.value)} />
           <div />
-        </div>
+        </div>}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+          {tab === 'dayclose'  && <DayCloseTab />}
           {tab === 'registers' && <RegistersTab range={range} />}
           {tab === 'gstr1'     && <Gstr1Tab     range={range} />}
           {tab === 'gstr3b'    && <Gstr3bTab    range={range} />}

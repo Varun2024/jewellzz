@@ -1,6 +1,7 @@
 import type { IpcMain } from 'electron';
 import { z } from 'zod';
-import { getDb, resetDb } from '../db';
+import { getDb, resetDb, loadPurity, PURITY_KEY } from '../db';
+import { getPurityTable } from '../../shared/purity';
 import { CH } from '../../shared/ipc';
 import { on, audit } from './_shared';
 import { whoami, logout, verifyPin } from '../auth';
@@ -36,29 +37,35 @@ export function register(ipc: IpcMain): void {
     },
   );
 
-  // Default panni (packet) weight per metal, in µg — prefilled on every tag, editable per piece.
-  const PANNI_KEYS = { gold: 'panni_default_ug_gold', silver: 'panni_default_ug_silver' } as const;
-  const readPanni = () => {
-    const get = getDb().prepare('SELECT value FROM settings WHERE key = ?');
-    const ug = (k: string) => Math.max(0, Math.trunc(Number((get.get(k) as { value: string } | undefined)?.value ?? 0)) || 0);
-    return { goldUg: ug(PANNI_KEYS.gold), silverUg: ug(PANNI_KEYS.silver) };
-  };
-  on(ipc, CH.panniDefaultsGet, null, () => readPanni());
-  on(
-    ipc,
-    CH.panniDefaultsSet,
-    z.object({ goldUg: z.number().int().min(0), silverUg: z.number().int().min(0) }),
-    (p) => {
-      const before = readPanni();
-      const set = getDb().prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-      getDb().transaction(() => {
-        set.run(PANNI_KEYS.gold, String(p.goldUg));
-        set.run(PANNI_KEYS.silver, String(p.silverUg));
-        audit('settings', null, 'panni_defaults', before, p);
-      })();
-      return { ok: true };
-    },
-  );
+  // Stamps and their purity (basis points). Drives every stamp dropdown and every fine-weight sum.
+  const PuritySide = z.record(z.string().min(1).max(20), z.number().int().min(1).max(10000));
+  on(ipc, CH.purityGet, null, () => getPurityTable());
+  on(ipc, CH.puritySet, z.object({ gold: PuritySide, silver: PuritySide }), (p) => {
+    if (Object.keys(p.gold).length === 0 || Object.keys(p.silver).length === 0) throw new Error('keep at least one stamp for each metal');
+    const db = getDb();
+    const before = getPurityTable();
+    // a stamp already used on stock or in a party ledger cannot be removed: its fine weight would read as zero
+    const used = db.prepare(
+      `SELECT DISTINCT i.category AS category, x.stamp AS stamp FROM (
+         SELECT item_id, stamp FROM stock_lots WHERE stamp IS NOT NULL
+         UNION SELECT item_id, stamp FROM pieces WHERE stamp IS NOT NULL) x JOIN items i ON i.id = x.item_id
+       UNION SELECT category, stamp FROM party_ledger WHERE kind = 'metal' AND stamp IS NOT NULL
+       UNION SELECT category, stamp FROM items WHERE stamp IS NOT NULL
+       UNION SELECT category, stamp FROM metal_ledger WHERE stamp IS NOT NULL`,
+    ).all() as { category: string; stamp: string }[];
+    for (const u of used) {
+      if ((u.category === 'gold' || u.category === 'silver') && before[u.category][u.stamp] && !p[u.category][u.stamp]) {
+        throw new Error(`${u.category} ${u.stamp} is in use on a design, stock or a ledger and cannot be removed`);
+      }
+    }
+    db.transaction(() => {
+      db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run(PURITY_KEY, JSON.stringify(p));
+      audit('settings', null, 'purity_table', before, p);
+    })();
+    loadPurity(db);
+    return getPurityTable();
+  });
 
   // Destructive factory reset. Triple-gated: owner role (OWNER_ONLY_CHANNELS),
   // PIN re-entry, and a typed confirm phrase that must equal the shop name.

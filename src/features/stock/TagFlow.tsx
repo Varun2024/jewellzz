@@ -9,11 +9,13 @@ import { fmtGrams, fmtFineGrams, gramsToUg } from '@/lib/format';
 import { fineWeightUg } from '@shared/purity';
 import type { Item } from '@shared/ipc';
 import type { OpenLot, Piece, ConvertInput, PieceDraft } from '@shared/inventory';
-import { tagCode as makeTagCode, acronym } from '../../../electron/tagcode';
+import { tagCode as makeTagCode, skuPrefix } from '../../../electron/tagcode';
+import { Picker } from '@/components/ui';
 import { TagReverse } from './TagReverse';
+import { BunchPanel } from './BunchPanel';
 
 type Kind = PieceDraft['kind'];
-// panni: null = untouched, so the saved default for the metal shows; any edit is kept verbatim.
+// panni: null = untouched, so this session's panni shows; any edit is kept verbatim.
 interface StoneDraft { ct: string; rate: string; saleRate: string; shape: string; colour: string; clarity: string }
 // stone: null = the piece carries no stone.
 interface Row { key: number; metal: string; panni: string | null; stone: StoneDraft | null }
@@ -39,7 +41,7 @@ function BarPreview({ text }: { text: string }) {
 }
 
 export function TagFlow({ onDone }: { onDone: () => void }) {
-  const [mode, setMode] = useState<'tag' | 'reverse'>('tag');
+  const [mode, setMode] = useState<'tag' | 'reverse' | 'bunch'>('tag');
   const [rev, setRev] = useState(0);
   const [lotId, setLotId] = useState<number | null>(null);
   const [kind, setKind] = useState<Kind>('single');
@@ -50,7 +52,8 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
 
   const items = useAsync<Item[]>(() => invoke(CH.itemsList), [rev]);
   const lots = useAsync<OpenLot[]>(() => invoke(CH.lotsList), [rev]);
-  const panniDefaults = useAsync<{ goldUg: number; silverUg: number }>(() => invoke(CH.panniDefaultsGet), []);
+  // Packet weight for THIS tagging session only: typed once here, prefilled on every piece, never saved.
+  const [sessionPanni, setSessionPanni] = useState('');
   const lot = (lots.data ?? []).find((l) => l.id === lotId) ?? null;
   const item = (items.data ?? []).find((i) => i.id === lot?.itemId) ?? null;
   // Existing tags of the design — only to guess the next serial for the preview.
@@ -67,10 +70,7 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
   }, [lots.data, items.data]);
   const sameDesign = lot ? metalLots.filter((l) => l.itemId === lot.itemId && l.id !== lot.id) : [];
 
-  // Saved default panni (packet) weight for this lot's metal — prefills every piece, editable per piece.
-  const panniDefault = !item || !panniDefaults.data ? ''
-    : (() => { const ug = item.category === 'gold' ? panniDefaults.data.goldUg : item.category === 'silver' ? panniDefaults.data.silverUg : 0; return ug > 0 ? String(ug / 1_000_000) : ''; })();
-  const panniOf = (r: Row) => r.panni ?? panniDefault;
+  const panniOf = (r: Row) => r.panni ?? sessionPanni;
 
   const fineOf = (ug: number) => (item && lot?.stamp ? fineWeightUg(ug, item.category, lot.stamp) : 0);
   const grossOf = (r: Row) => toUg(r.metal);
@@ -79,10 +79,10 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
 
   const nextSeq = useMemo(() => {
     if (!item || !lot) return 1;
-    const prefix = makeTagCode(item.name, lot.stamp ?? 'NA', 0).slice(0, -4);
+    const prefix = makeTagCode(item.sku, lot.stamp ?? 'NA', 0).slice(0, -4);
     return (existing.data ?? []).reduce((m, p) => (p.tagCode.startsWith(prefix) ? Math.max(m, parseInt(p.tagCode.slice(prefix.length), 10) || 0) : m), 0) + 1;
   }, [item, lot, existing.data]);
-  const codeFor = (i: number) => (item && lot ? makeTagCode(item.name, lot.stamp ?? 'NA', nextSeq + i) : '');
+  const codeFor = (i: number) => (item && lot ? makeTagCode(item.sku, lot.stamp ?? 'NA', nextSeq + i) : '');
 
   function problem(): string | null {
     if (!lot || !item) return 'Pick a source lot.';
@@ -167,12 +167,13 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
           <div className="tz-mode">
             <button className={mode === 'tag' ? 'on' : ''} aria-pressed={mode === 'tag'} onClick={() => setMode('tag')}>Tag ▸ bulk → pieces</button>
             <button className={mode === 'reverse' ? 'on' : ''} aria-pressed={mode === 'reverse'} onClick={() => setMode('reverse')}>◂ Reverse: pieces → bulk</button>
+            <button className={mode === 'bunch' ? 'on' : ''} aria-pressed={mode === 'bunch'} onClick={() => setMode('bunch')}>Bunch: pieces → one tag</button>
           </div>
           <div className="spacer" />
           <div className="hint">Source picked from the bill, or scan/search an untagged lot</div>
         </div>
 
-        {mode === 'reverse' ? (
+        {mode === 'bunch' ? <BunchPanel items={items.data ?? []} /> : mode === 'reverse' ? (
           <div style={{ padding: 18 }}>
             <TagReverse items={(items.data ?? []).filter((i) => i.category === 'gold' || i.category === 'silver')}
               onChanged={() => setRev((n) => n + 1)} />
@@ -184,20 +185,24 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
                 {!loading && metalLots.length === 0 ? (
                   <div className="jz-state">No untagged lots. Receive a bill first.</div>
                 ) : (
-                  <select aria-label="Source lot" value={lotId ?? ''}
-                    onChange={(e) => pickLot(e.target.value ? Number(e.target.value) : null)}>
-                    <option value="">Pick a lot…</option>
-                    {metalLots.map((l) => <option key={l.id} value={l.id}>{l.itemName} · {l.stamp} · {fmtGrams(l.remainingWtUg, 5)} · lot #{l.id}</option>)}
-                  </select>
+                  <Picker ariaLabel="Source lot" placeholder="Pick or search a lot…" value={lotId} onChange={pickLot}
+                    options={metalLots.map((l) => ({
+                      id: l.id, label: `${l.itemName} · ${l.stamp} · ${fmtGrams(l.remainingWtUg, 5)}`,
+                      sub: `lot #${l.id} · ${l.itemSku} · ${l.supplierName ?? 'opening stock'}${l.billNo ? ` · bill ${l.billNo}` : ''}`,
+                    }))} />
                 )}
                 {lot && item && (
                   <div className="card">
                     <h3>{lot.itemName}</h3>
                     <div className="sub">untagged lot · lot #{lot.id} · received {recvDate}</div>
-                    <div className="big-wt">{fmtGrams(lot.remainingWtUg, 5)} g<small>remaining · {fmtFineGrams(fineOf(lot.remainingWtUg))} g fine</small></div>
+                    {/* live: drops as pieces are entered; the lot itself only changes on post */}
+                    <div className="big-wt" style={staysUg < 0 ? { color: '#b03a24' } : undefined}>
+                      {fmtGrams(Math.max(0, staysUg), 5)}
+                      <small>left untagged{taggingUg > 0 ? ` · was ${fmtGrams(lot.remainingWtUg, 5)}` : ''} · {fmtFineGrams(fineOf(Math.max(0, staysUg)))} g fine</small>
+                    </div>
                     <div className="meta">
                       stamp <b>{lot.stamp}</b><br />
-                      in lot <b>{fmtFineGrams(fineOf(lot.remainingWtUg))} g</b> fine
+                      from <b>{lot.supplierName ?? 'opening stock'}</b>{lot.billNo ? <> · bill <b>{lot.billNo}</b></> : null}
                     </div>
                     {sameDesign.length > 0 && (
                       <div style={{ marginTop: 10 }}>
@@ -220,9 +225,13 @@ export function TagFlow({ onDone }: { onDone: () => void }) {
                     <button className={kind === 'pair' ? 'on' : ''} aria-pressed={kind === 'pair'} onClick={() => setKind('pair')}>Pairs</button>
                   </div>
                   <span style={{ fontSize: 13, color: 'var(--mut)' }}>
-                    tag code = {item ? `${acronym(item.name)}-${lot?.stamp?.toUpperCase()}-serial` : 'acronym-stamp-serial'}
+                    tag code = {item ? `${skuPrefix(item.sku)}-${lot?.stamp?.toUpperCase()}-serial` : 'SKU-stamp-serial'}
                     {kind === 'pair' ? ' · one tag covers 2 pieces — enter combined weight' : ''}
                   </span>
+                  <label className="tz-panni" style={{ marginLeft: 'auto' }}>panni this session (g)
+                    <input aria-label="Panni grams for this session" inputMode="decimal" placeholder="0" value={sessionPanni}
+                      onChange={(e) => setSessionPanni(e.target.value)} />
+                  </label>
                 </div>
 
                 <table className="pc">

@@ -24,7 +24,8 @@ function rup(paise: number): string { return (paise / 100).toFixed(2); }
 function ratePct(bp: number): number { return bp / 100; }
 
 function rangeArgs(r: LedgerRange): { where: string; args: any[] } {
-  const clauses: string[] = ['1=1'];
+  // a cancelled bill stays in the books but is never an outward supply
+  const clauses: string[] = ['s.cancelled_at IS NULL'];
   const args: any[] = [];
   if (r.fromTs) { clauses.push('s.ts >= ?'); args.push(r.fromTs); }
   if (r.toTs)   { clauses.push('s.ts <= ?'); args.push(r.toTs); }
@@ -185,7 +186,8 @@ export function computeGstr3b(db: Database.Database, r: LedgerRange): Gstr3bSumm
   ).get(...args) as any;
 
   // inward = purchase taxes eligible for ITC
-  const inwardWhere = where.replace(/s\.ts/g, 'p.ts');
+  // purchases have no cancelled flag: only the date bounds carry over
+  const inwardWhere = where.replace('s.cancelled_at IS NULL', '1=1').replace(/s\.ts/g, 'p.ts');
   const inward = db.prepare(
     `SELECT COALESCE(SUM(p.subtotal_paise),0) as taxablePaise,
             COALESCE(SUM(p.cgst_paise),0)     as cgstPaise,
@@ -193,6 +195,25 @@ export function computeGstr3b(db: Database.Database, r: LedgerRange): Gstr3bSumm
             COALESCE(SUM(p.igst_paise),0)     as igstPaise
      FROM purchases p WHERE ${inwardWhere}`,
   ).get(...args) as any;
+
+  // Credit notes (sale returns) dated in the period reduce the outward figures of that period.
+  const rClauses: string[] = ['1=1']; const rArgs: number[] = [];
+  if (r.fromTs) { rClauses.push('r.ts >= ?'); rArgs.push(r.fromTs); }
+  if (r.toTs)   { rClauses.push('r.ts <= ?'); rArgs.push(r.toTs); }
+  const notes = db.prepare(
+    `SELECT (p.gstin IS NOT NULL AND length(p.gstin) > 0) AS b2b,
+            COALESCE(SUM(r.taxable_paise),0) AS taxablePaise, COALESCE(SUM(r.cgst_paise),0) AS cgstPaise,
+            COALESCE(SUM(r.sgst_paise),0) AS sgstPaise, COALESCE(SUM(r.igst_paise),0) AS igstPaise
+       FROM sale_returns r JOIN parties p ON p.id = r.party_id
+      WHERE ${rClauses.join(' AND ')} GROUP BY b2b`,
+  ).all(...rArgs) as { b2b: number; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number }[];
+  for (const n of notes) {
+    const tax = n.cgstPaise + n.sgstPaise + n.igstPaise;
+    for (const side of [outwardTotals, n.b2b ? b2b : b2c]) {
+      side.taxablePaise -= n.taxablePaise; side.cgstPaise -= n.cgstPaise; side.sgstPaise -= n.sgstPaise; side.igstPaise -= n.igstPaise;
+    }
+    outwardTotals.totalPaise -= n.taxablePaise + tax;
+  }
 
   return { outward: outwardTotals, outwardB2B: b2b, outwardB2C: b2c, inwardITC: inward };
 }

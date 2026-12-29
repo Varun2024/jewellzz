@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Item, SaleLineInput, SalePaymentInput } from '@shared/ipc';
 import { rupeesToPaise } from '@/lib/format';
+import { oldGoldValue as oldGoldValue1, oldGoldLabel, oldGoldBp, type OldGoldDraft } from './OldGoldRows';
 import { gramsToUg, caratToUg, ugPerUnit, UG_PER_GRAM } from '@shared/weight';
 
 type ChargeModeT = 'pct' | 'per_gram' | 'per_pcs';
@@ -89,15 +90,36 @@ export function toLineInput(l: DraftLine): SaleLineInput {
 }
 
 // Preview totals — same math as electron/txn.ts, kept small.
-export function computeLineTotals(l: DraftLine, interstate: boolean) {
+/** Line value before discount and tax (paise) — what a bill discount is shared out against. */
+export function lineGrossPaise(l: DraftLine): number {
+  return computeLineTotals(l, false).taxable;
+}
+
+/** Same split as electron/txn.ts allocateDiscount: proportional, leftover paise to the largest lines. */
+export function allocateDiscount(gross: number[], discountPaise: number): number[] {
+  const sum = gross.reduce((a, b) => a + b, 0);
+  if (discountPaise <= 0 || discountPaise > sum) return gross.map(() => 0);
+  const shares = gross.map((g) => Math.floor((discountPaise * g) / sum));
+  let left = discountPaise - shares.reduce((a, b) => a + b, 0);
+  for (const [g, i] of gross.map((g, i) => [g, i] as const).sort((a, b) => b[0] - a[0])) {
+    if (left === 0) break;
+    const add = Math.min(left, g - shares[i]);
+    shares[i] += add; left -= add;
+  }
+  return shares;
+}
+
+export function computeLineTotals(l: DraftLine, interstate: boolean, discountPaise = 0, gstInclusive = false) {
   const li = toLineInput(l);
   const metal = li.unit === 'pcs' ? li.qty * li.ratePaise :
     Math.round((li.weightUg * li.ratePaise) / ugPerUnit(li.unit));
   const making = charge(li.makingMode, li.makingValue, metal, li.weightUg, li.qty);
   const wastage = charge(li.wastageMode, li.wastageValue, metal, li.weightUg, li.qty);
   const stone = li.stonePaise ?? 0;
-  const taxable = metal + making + wastage + stone;
-  const gst = Math.round((taxable * li.gstBp) / 10000);
+  const value = metal + making + wastage + stone - discountPaise;
+  // same rule as electron/txn.ts computeLine: inclusive rates carry the tax, so it is worked back out
+  const taxable = gstInclusive ? Math.round((value * 10000) / (10000 + li.gstBp)) : value;
+  const gst = gstInclusive ? value - taxable : Math.round((taxable * li.gstBp) / 10000);
   const cgst = interstate ? 0 : Math.round(gst / 2);
   const sgst = interstate ? 0 : gst - cgst;
   const igst = interstate ? gst : 0;
@@ -117,10 +139,11 @@ export type Draft = {
   partyStateCode: string;
   lines: DraftLine[];
   discount: number;      // ₹
-  roundOff: number;      // ₹
+  gstInclusive: boolean;  // rates typed on the lines already include GST
+  roundOff: number | null; // ₹, signed; null = auto to the nearest rupee
   cash: number;          // ₹
   bank: number;          // ₹
-  oldGold: { category: 'gold' | 'silver'; stamp: string; weight: number; rate: number } | null;
+  oldGold: OldGoldDraft[];
   notes: string;
 };
 
@@ -129,10 +152,11 @@ export const EMPTY_DRAFT: Draft = {
   partyStateCode: '',
   lines: [],
   discount: 0,
-  roundOff: 0,
+  gstInclusive: false,
+  roundOff: null,
   cash: 0,
   bank: 0,
-  oldGold: null,
+  oldGold: [],
   notes: '',
 };
 
@@ -143,16 +167,20 @@ export function useSaleDraft(companyStateCode: string, rates?: RateMap) {
 
   const totals = useMemo(() => {
     let subtotal = 0, cgst = 0, sgst = 0, igst = 0;
-    const perLine = d.lines.map((l) => computeLineTotals(l, interstate));
+    // the discount comes off the taxable value before tax, shared across the lines
+    const discountPaise = rupeesToPaise(d.discount);
+    const shares = allocateDiscount(d.lines.map(lineGrossPaise), discountPaise);
+    const gross = d.lines.reduce((s, l) => s + lineGrossPaise(l), 0);
+    const perLine = d.lines.map((l, i) => computeLineTotals(l, interstate, shares[i], d.gstInclusive));
     for (const t of perLine) {
       subtotal += t.taxable; cgst += t.cgst; sgst += t.sgst; igst += t.igst;
     }
-    const discountPaise = rupeesToPaise(d.discount);
-    const roundOffPaise = rupeesToPaise(d.roundOff);
-    const total = subtotal + cgst + sgst + igst - discountPaise + roundOffPaise;
-    const oldGoldValue = d.oldGold ? Math.round((gramsToUg(d.oldGold.weight) * rupeesToPaise(d.oldGold.rate)) / UG_PER_GRAM) : 0;
+    const exact = subtotal + cgst + sgst + igst;
+    const roundOffPaise = d.roundOff === null ? Math.round(exact / 100) * 100 - exact : rupeesToPaise(d.roundOff);
+    const total = exact + roundOffPaise;
+    const oldGoldValue = d.oldGold.reduce((s, o) => s + oldGoldValue1(o), 0);
     const paid = rupeesToPaise(d.cash) + rupeesToPaise(d.bank) + oldGoldValue;
-    return { subtotal, cgst, sgst, igst, discountPaise, roundOffPaise, total, oldGoldValue, paid, balance: total - paid, perLine };
+    return { gross, subtotal, cgst, sgst, igst, discountPaise, roundOffPaise, total, oldGoldValue, paid, balance: total - paid, perLine };
   }, [d, interstate]);
 
   function reset() { setD(EMPTY_DRAFT); }
@@ -162,25 +190,24 @@ export function useSaleDraft(companyStateCode: string, rates?: RateMap) {
   }
   function delLine(key: string) { setD((d) => ({ ...d, lines: d.lines.filter((l) => l.key !== key) })); }
 
-  function toPayload(): { partyId: number; discountPaise: number; roundOffPaise: number; notes: string; lines: SaleLineInput[]; payments: SalePaymentInput[] } {
+  function toPayload(): { partyId: number; discountPaise: number; roundOffPaise: number; gstInclusive: boolean; notes: string; lines: SaleLineInput[]; payments: SalePaymentInput[] } {
     if (!d.partyId) throw new Error('party required');
     if (d.lines.length === 0) throw new Error('at least one line required');
     const payments: SalePaymentInput[] = [];
     if (d.cash > 0) payments.push({ kind: 'cash', amountPaise: rupeesToPaise(d.cash) });
     if (d.bank > 0) payments.push({ kind: 'bank', amountPaise: rupeesToPaise(d.bank), note: '' });
-    if (d.oldGold && d.oldGold.weight > 0) {
+    for (const o of d.oldGold) {
+      if (o.weight <= 0) continue;
       payments.push({
-        kind: 'old_gold',
-        metalCategory: d.oldGold.category,
-        metalStamp: d.oldGold.stamp,
-        metalWeightUg: gramsToUg(d.oldGold.weight),
-        metalRatePaise: rupeesToPaise(d.oldGold.rate),
+        kind: 'old_gold', metalCategory: o.category, metalStamp: oldGoldLabel(o),
+        metalWeightUg: gramsToUg(o.weight), metalRatePaise: rupeesToPaise(o.rate), metalPurityBp: oldGoldBp(o),
       });
     }
     return {
       partyId: d.partyId,
       discountPaise: totals.discountPaise,
       roundOffPaise: totals.roundOffPaise,
+      gstInclusive: d.gstInclusive,
       notes: d.notes,
       lines: d.lines.map(toLineInput),
       payments,

@@ -8,10 +8,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CH, invoke } from '@/lib/ipc';
 import { useMutation, errText } from '@/lib/useAsync';
-import type { Item, Party, SearchHit, SalePosted, MetalRate } from '@shared/ipc';
+import type { Item, Party, SearchHit, SalePosted, MetalRate, Bunch } from '@shared/ipc';
+type Printed = { path: string; printed?: string; printError?: string };
 import type { Piece } from '@shared/inventory';
 import { UG_PER_GRAM, UG_PER_CARAT } from '@shared/weight';
 import { useSaleDraft, makeDraftLine, type RateMap, type DraftLine } from './useSaleDraft';
+import { OldGoldRows } from './OldGoldRows';
 import { useAnimatedNumber } from '@/lib/useAnimatedNumber';
 import { Weighing } from '@/components/Weighing';
 import { bell as playBell } from '@/lib/sound';
@@ -19,6 +21,13 @@ import {
   Sheet, Button, Field, Rupee, Weight, Pill, Empty, InlineAlert, toast,
 } from '@/components/ui';
 import { AssaySweep } from '@/components/BrandGraphics';
+import { PartyModal } from '../masters/PartyModal';
+import { stampsFor } from '@shared/purity';
+import { BillsView, type BillRow } from './BillsView';
+import { DesignThumb } from '@/components/DesignThumb';
+
+// how many rows a picker lists before anything is typed
+const LIST_PREVIEW = 60;
 
 export function SaleScreen() {
   const [companyStateCode, setCompanyStateCode] = useState('');
@@ -29,6 +38,12 @@ export function SaleScreen() {
   const [partyHits, setPartyHits] = useState<Party[]>([]);
   const [itemQ, setItemQ] = useState('');
   const [itemHits, setItemHits] = useState<Item[]>([]);
+  // which picker's list is open: opens on focus with the whole list, typing narrows it
+  const [openList, setOpenList] = useState<'party' | 'item' | null>(null);
+  const [newParty, setNewParty] = useState<string | null>(null);
+  const [view, setView] = useState<'new' | 'bills'>('new');
+  // set while a cancelled bill is being re-issued: the next post carries it as replacesSaleId
+  const [replaces, setReplaces] = useState<{ id: number; billNo: string } | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
   const [bootErr, setBootErr] = useState<string | null>(null);
   const [err, setErr] = useState('');
@@ -45,7 +60,9 @@ export function SaleScreen() {
   const [weighingBill, setWeighingBill] = useState<string | null>(null);
 
   const postMut = useMutation<any, SalePosted>((p) => invoke(CH.salePost, p));
-  const printMut = useMutation<{ id: number }, unknown>((p) => invoke(CH.salePrint, p));
+  const printMut = useMutation<{ id: number }, Printed>((p) => invoke(CH.salePrint, p));
+  const shareMut = useMutation<{ id: number }, unknown>((p) => invoke(CH.saleShare, p));
+  const estimateMut = useMutation<any, Printed>((p) => invoke(CH.saleEstimate, p));
 
   const scanMut = useMutation<string, Piece | null>((tagCode) => invoke(CH.pieceByTag, { tagCode }));
   const [scanQ, setScanQ] = useState('');
@@ -123,15 +140,22 @@ export function SaleScreen() {
   // F9 = post + print
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'F9') { e.preventDefault(); post(); }
+      if (e.key === 'F9' && view === 'new') { e.preventDefault(); post(); }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // Empty box = the whole list (customers first); typing = the search hits.
+  const partyList = partyQ.trim()
+    ? partyHits
+    : [...parties].sort((a, b) => Number(a.role === 'supplier') - Number(b.role === 'supplier')).slice(0, LIST_PREVIEW);
+  const itemList = itemQ.trim() ? itemHits : items.slice(0, LIST_PREVIEW);
+  const photoOf = (itemId: number) => items.find((i) => i.id === itemId)?.primaryPhoto ?? null;
+
   function pickParty(p: Party) {
     setDraft((d) => ({ ...d, partyId: p.id, partyStateCode: p.stateCode }));
-    setPartyQ(p.name); setPartyHits([]);
+    setPartyQ(p.name); setPartyHits([]); setOpenList(null);
     setTimeout(() => itemInputRef.current?.focus(), 20);
   }
   function pickItem(it: Item) {
@@ -148,21 +172,45 @@ export function SaleScreen() {
     setScanErr('');
     let piece: Piece | null;
     try { piece = await scanMut.run(tag); } catch (e) { setScanErr(errText(e)); return; }
-    if (!piece) { setScanErr(`Tag ${tag} not found`); return; }
+    if (!piece) {
+      // not a piece tag: a bunch tag adds every piece it holds
+      let bunch: Bunch | null;
+      try { bunch = await invoke<Bunch | null>(CH.bunchByTag, { tagCode: tag }); } catch (e) { setScanErr(errText(e)); return; }
+      if (!bunch) { setScanErr(`Tag ${tag} not found`); return; }
+      const fresh = bunch.pieces.filter((p) => !draft.lines.some((l) => l.pieceId === p.id));
+      if (fresh.length === 0) { setScanErr(`Bunch ${bunch.tagCode} is already on this bill`); return; }
+      const made: DraftLine[] = [];
+      for (const p of fresh) {
+        const line = lineForPiece(p, ` · bunch ${bunch.tagCode}`);
+        if (!line) { setScanErr(`Item for ${p.tagCode} not found`); return; }
+        made.push(line);
+      }
+      setDraft((d) => ({ ...d, lines: [...d.lines, ...made] }));
+      setScanQ('');
+      return;
+    }
     if (piece.status !== 'in_stock' || piece.active !== 1) {
       setScanErr(`Piece ${piece.tagCode} not available (${piece.active !== 1 ? 'melted' : piece.status})`);
       return;
     }
     if (draft.lines.some((l) => l.pieceId === piece!.id)) { setScanErr(`Piece ${piece.tagCode} is already on this bill`); return; }
-    const it = items.find((i) => i.id === piece!.itemId);
-    if (!it) { setScanErr(`Item for ${piece.tagCode} not found`); return; }
+    const line = lineForPiece(piece, '');
+    if (!line) { setScanErr(`Item for ${piece.tagCode} not found`); return; }
+    setDraft((d) => ({ ...d, lines: [...d.lines, line] }));
+    setScanQ('');
+  }
+
+  /** One pre-filled bill line carrying the piece's id; null when its design is not loaded. */
+  function lineForPiece(piece: Piece, suffix: string): DraftLine | null {
+    const it = items.find((i) => i.id === piece.itemId);
+    if (!it) return null;
     const base = makeDraftLine(it, rates);
     // A stone carried by the piece: its value (carats × sale rate) is added to the line, still editable.
     const stoneCt = piece.stoneWtUg / UG_PER_CARAT;
     const stoneNote = piece.stoneWtUg > 0
       ? ` · stone ${stoneCt} ct${[piece.stoneShape, piece.stoneColour, piece.stoneClarity].filter(Boolean).map((x) => ` ${x}`).join('')}`
       : '';
-    const line: DraftLine = {
+    return {
       ...base,
       pieceId: piece.id,
       qty: piece.qty,
@@ -171,12 +219,61 @@ export function SaleScreen() {
       makingValue: piece.labourSaleValue / 100,
       wastageMode: piece.wastageMode as DraftLine['wastageMode'],
       wastageValue: piece.wastageSaleValue / 100,
-      description: `${it.name} · ${piece.tagCode}${stoneNote}`,
+      description: `${it.name} · ${piece.tagCode}${suffix}${stoneNote}`,
       hasStone: piece.stoneWtUg > 0,
       stoneValue: Math.round((piece.stoneWtUg * piece.stoneSaleRatePaise) / UG_PER_CARAT) / 100,
     };
-    setDraft((d) => ({ ...d, lines: [...d.lines, line] }));
-    setScanQ('');
+  }
+
+  // A quote for the customer: same figures as the bill would carry, nothing posted.
+  async function estimate() {
+    if (estimateMut.loading) return;
+    setErr('');
+    let payload;
+    try { payload = toPayload(); } catch (e: any) { setErr(e.message ?? String(e)); return; }
+    try {
+      const r = await estimateMut.run(payload);
+      if (r.printError) toast.error(`Could not print the estimate (${r.printError}) — it has been opened instead`);
+      else toast.success(r.printed ? `Estimate sent to ${r.printed} — nothing was posted` : 'Estimate opened — nothing was posted');
+    } catch { /* surfaced below */ }
+  }
+
+  // Re-issue: the cancelled bill's lines, payments and buyer open as a fresh draft to be fixed and posted.
+  // an emptied draft is no longer a correction: the next bill must not claim to replace anything
+  useEffect(() => { if (replaces && draft.lines.length === 0) setReplaces(null); }, [replaces, draft.lines.length]);
+
+  async function loadCorrection(bill: BillRow) {
+    setErr('');
+    try {
+      const d = await invoke<{ sale: any; lines: any[]; payments: any[] } | null>(CH.saleGet, { id: bill.id });
+      if (!d) throw new Error(`bill ${bill.billNo} not found`);
+      const party = parties.find((p) => p.id === d.sale.party_id);
+      const lines: DraftLine[] = d.lines.map((l, i) => ({
+        key: `fix-${l.id}-${i}`, itemId: l.item_id, description: l.description, category: l.category, unit: l.unit,
+        stamp: l.stamp, hsn: l.hsn, qty: l.qty,
+        weight: l.unit === 'carat' ? l.weight_ug / 200_000 : l.unit === 'gms' ? l.weight_ug / 1_000_000 : 0,
+        ratePerUnit: l.rate_paise / 100,
+        makingMode: l.making_mode, makingValue: l.making_value / 100,
+        wastageMode: l.wastage_mode, wastageValue: l.wastage_value / 100,
+        gstPct: l.gst_bp / 100, stoneValue: (l.stone_paise ?? 0) / 100, hasStone: (l.stone_paise ?? 0) > 0,
+        ...(l.piece_id ? { pieceId: l.piece_id } : {}),
+      }));
+      setDraft({
+        partyId: d.sale.party_id, partyStateCode: party?.stateCode ?? d.sale.party_state ?? '', lines,
+        discount: d.sale.discount_paise / 100, gstInclusive: !!d.sale.gst_inclusive, roundOff: null,
+        cash: d.sale.paid_cash_paise / 100, bank: d.sale.paid_bank_paise / 100,
+        // older bills carry no purity: there the rate was per gram as weighed, i.e. purity 100%
+        oldGold: d.payments.filter((p) => p.kind === 'old_gold').map((og, i) => ({
+          key: `fix-og-${i}`, category: og.metal_category, stamp: og.metal_purity_bp ? (stampsFor(og.metal_category).includes(og.metal_stamp) ? og.metal_stamp : '') : '',
+          purity: (og.metal_purity_bp ?? 10_000) / 100, weight: og.metal_weight_ug / 1_000_000, rate: og.metal_rate_paise / 100,
+        })),
+        notes: d.sale.notes ?? '',
+      });
+      setPartyQ(party?.name ?? ''); setReplaces({ id: bill.id, billNo: bill.billNo }); setView('new');
+    } catch (e: any) {
+      setErr(`Bill ${bill.billNo} is cancelled, but its lines could not be opened: ${e.message ?? String(e)}`);
+      setView('new');
+    }
   }
 
   async function post() {
@@ -185,15 +282,21 @@ export function SaleScreen() {
     let payload;
     try { payload = toPayload(); } catch (e: any) { setErr(e.message ?? String(e)); return; }
     try {
-      const res = await postMut.run(payload);
+      const res = await postMut.run(replaces ? { ...payload, replacesSaleId: replaces.id } : payload);
+      setReplaces(null);
       setLastPosted(res);
       setEmphasizePost(true);
       setTimeout(() => setEmphasizePost(false), 500);
       setWeighingBill(res.billNo);
       setTimeout(() => setWeighingBill(null), 1400);
       playBell();
-      try { await printMut.run({ id: res.id }); } catch { /* print is best-effort */ }
-      toast.success(`Bill ${res.billNo} posted`, {
+      let where = '';
+      try {
+        const r = await printMut.run({ id: res.id });
+        if (r.printError) toast.error(`Bill ${res.billNo} is posted but could not be printed (${r.printError}) — it has been opened instead`);
+        else if (r.printed) where = ` · sent to ${r.printed}`;
+      } catch { /* print is best-effort */ }
+      toast.success(`Bill ${res.billNo} posted${where}`, {
         action: { label: 'print again', onClick: () => printMut.run({ id: res.id }) },
       });
       reset();
@@ -236,21 +339,30 @@ export function SaleScreen() {
         boxSizing: 'border-box',
       }}
     >
+      {newParty !== null && (
+        <PartyModal initialName={newParty} defaultRole="customer" onClose={() => setNewParty(null)}
+          onSaved={(p) => { setNewParty(null); setParties((ps) => [...ps, p]); pickParty(p); }} />
+      )}
       <div className="ledger-frame" style={{ height: '100%' }}>
         <div className="ledger-head">
-          <span className="ledger-title">— new sale</span>
-          <span className="meta">{saleDate} · counter bill</span>
+          <span className="ledger-title">— {view === 'bills' ? 'bills' : replaces ? `correcting ${replaces.billNo}` : 'new sale'}</span>
+          <span className="meta" style={{ display: 'inline-flex', gap: 'var(--s3)', alignItems: 'center' }}>
+            {view === 'new' && <span>{saleDate} · counter bill</span>}
+            <Button variant="link" onClick={() => setView(view === 'new' ? 'bills' : 'new')}>
+              {view === 'new' ? 'bills · cancel, correct, return →' : '← back to the sale'}
+            </Button>
+          </span>
         </div>
-        <div className="ledger-body" style={{ padding: 0 }}>
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 340px',
-        gap: 'var(--s4)',
-        height: '100%',
-        minHeight: 0,
-        padding: 'var(--s4)',
-        boxSizing: 'border-box',
-      }}>
+        {view === 'new' && replaces && (
+          <div style={{ padding: 'var(--s2) var(--s4)', borderBottom: '1px solid var(--border)', fontSize: 'var(--t-sm)',
+            background: 'color-mix(in oklab, var(--gold-500) 10%, var(--surface))' }}>
+            Bill <b>{replaces.billNo}</b> is cancelled. Fix what was wrong below and post: the corrected bill takes the next number
+            and is marked as replacing {replaces.billNo}. Until you post, no replacement exists.
+          </div>
+        )}
+        {view === 'bills' && <div className="ledger-body" style={{ padding: 0 }}><BillsView onCorrect={(b) => void loadCorrection(b)} /></div>}
+        <div className="ledger-body sale-shell" style={{ padding: 0, display: view === 'new' ? undefined : 'none' }}>
+      <div className="sale-grid">
         {/* ---------- MAIN COLUMN — the entry desk, the worktop ---------- */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s4)', minWidth: 0 }}>
 
@@ -277,14 +389,18 @@ export function SaleScreen() {
                   setPartyQ(e.target.value);
                   setDraft((d) => ({ ...d, partyId: null, partyStateCode: '' }));
                 }}
+                onFocus={() => setOpenList('party')}
+                onBlur={() => setOpenList((o) => (o === 'party' ? null : o))}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && partyHits[0]) { e.preventDefault(); pickParty(partyHits[0]); }
+                  if (e.key === 'Enter' && partyList[0]) { e.preventDefault(); pickParty(partyList[0]); }
+                  if (e.key === 'Escape') setOpenList(null);
                 }}
-                placeholder="customer name"
+                placeholder="customer name — pick from the list or type to search"
               />
-              {partyHits.length > 0 && (
-                <div className="menu">
-                  {partyHits.map((p, i) => (
+              {openList === 'party' && !draft.partyId && (
+                // mousedown is cancelled so the box keeps focus and the click lands before blur closes the list
+                <div className="menu" style={{ maxHeight: 320 }} onMouseDown={(e) => e.preventDefault()}>
+                  {partyList.map((p, i) => (
                     <button
                       key={p.id}
                       className="menu__item"
@@ -303,6 +419,10 @@ export function SaleScreen() {
                       </div>
                     </button>
                   ))}
+                  <button className="menu__item" style={{ color: 'var(--accent-press)', fontWeight: 600 }}
+                    onClick={() => { setOpenList(null); setNewParty(partyQ.trim()); }}>
+                    ＋ New customer{partyQ.trim() ? ` “${partyQ.trim()}”` : '…'}
+                  </button>
                 </div>
               )}
             </div>
@@ -322,22 +442,26 @@ export function SaleScreen() {
               inputRef={itemInputRef}
               value={itemQ}
               onChange={(e) => setItemQ(e.target.value)}
+              onFocus={() => setOpenList('item')}
+              onBlur={() => setOpenList((o) => (o === 'item' ? null : o))}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && itemHits[0]) { e.preventDefault(); pickItem(itemHits[0]); }
+                if (e.key === 'Enter' && itemQ.trim() && itemList[0]) { e.preventDefault(); pickItem(itemList[0]); }
+                if (e.key === 'Escape') setOpenList(null);
               }}
-              placeholder="scan SKU or search item"
+              placeholder="pick a design from the list, scan a SKU, or type to search"
             />
-            {itemHits.length > 0 && (
-              <div className="menu">
-                {itemHits.map((it, i) => (
+            {openList === 'item' && itemList.length > 0 && (
+              <div className="menu" style={{ maxHeight: 340 }} onMouseDown={(e) => e.preventDefault()}>
+                {itemList.map((it, i) => (
                   <button
                     key={it.id}
                     className="menu__item"
-                    data-focused={i === 0 ? 'true' : undefined}
+                    data-focused={i === 0 && itemQ.trim() ? 'true' : undefined}
                     onClick={() => pickItem(it)}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <span>{it.name}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <DesignThumb photo={it.primaryPhoto} category={it.category} size={32} />
+                      <span style={{ flex: 1 }}>{it.name}</span>
                       <span style={{
                         fontFamily: 'var(--font-mono)',
                         color: 'var(--text-mute)',
@@ -360,7 +484,7 @@ export function SaleScreen() {
               value={scanQ}
               onChange={(e) => setScanQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void scanTag(); } }}
-              placeholder="scan tag code, e.g. ACR-STAMP-0042"
+              placeholder="scan a piece tag or a bunch tag (BN-0001)"
             />
             {scanErr && <InlineAlert message={scanErr} onDismiss={() => setScanErr('')} />}
           </div>
@@ -369,7 +493,7 @@ export function SaleScreen() {
           {/* Line items */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)', flex: 1, minHeight: 0 }}>
             <div className="sale-kicker">— line items</div>
-            <Sheet flush style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+            <Sheet flush className="sale-lines" style={{ flex: 1, minHeight: 160, overflow: 'auto' }}>
             {draft.lines.length === 0 ? (
               <Empty mark="case" title="No lines yet">
                 Pick an item above — scan a SKU or search — and press ↵ to begin the bill.
@@ -380,13 +504,13 @@ export function SaleScreen() {
                   <tr>
                     <th>Item</th>
                     <th className="num" style={{ width: 60 }}>Qty</th>
-                    <th className="num" style={{ width: 92 }}>Weight</th>
-                    <th className="num" style={{ width: 108 }}>Rate</th>
+                    <th className="num" style={{ width: 84 }}>Weight</th>
+                    <th className="num" style={{ width: 100 }}>Rate</th>
                     <th className="num" style={{ width: 128 }}>Making</th>
                     <th className="num" style={{ width: 128 }}>Wastage</th>
-                    <th className="num" style={{ width: 120 }}>Taxable</th>
-                    <th className="num" style={{ width: 100 }}>Tax</th>
-                    <th className="num" style={{ width: 120 }}>Total</th>
+                    <th className="num sale-col-derived" style={{ width: 120 }}>Taxable</th>
+                    <th className="num sale-col-derived" style={{ width: 100 }}>Tax</th>
+                    <th className="num" style={{ width: 100 }}>Total</th>
                     <th style={{ width: 28 }} />
                   </tr>
                 </thead>
@@ -404,13 +528,18 @@ export function SaleScreen() {
                         }}
                       >
                         <td>
-                          <div>{l.description}</div>
-                          <div style={{
-                            fontFamily: 'var(--font-mono)',
-                            fontSize: 'var(--t-xs)',
-                            color: 'var(--text-mute)',
-                          }}>
-                            {l.category}{l.stamp ? ` · ${l.stamp}` : ''} · {l.unit}
+                          <div className="sale-item">
+                            <DesignThumb photo={photoOf(l.itemId)} category={l.category} size={32} />
+                            <div className="sale-item__text">
+                              <div className="sale-item__name" title={l.description}>{l.description}</div>
+                              <div className="sale-item__meta" style={{
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: 'var(--t-xs)',
+                                color: 'var(--text-mute)',
+                              }}>
+                                {l.category}{l.stamp ? ` · ${l.stamp}` : ''} · {l.unit}
+                              </div>
+                            </div>
                           </div>
                           {l.hasStone && (
                             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: 'var(--t-xs)', color: 'var(--text-mute)' }}>
@@ -475,8 +604,8 @@ export function SaleScreen() {
                             })}
                           />
                         </td>
-                        <td className="num"><Rupee paise={t.taxable} /></td>
-                        <td className="num"><Rupee paise={t.cgst + t.sgst + t.igst} /></td>
+                        <td className="num sale-col-derived"><Rupee paise={t.taxable} /></td>
+                        <td className="num sale-col-derived"><Rupee paise={t.cgst + t.sgst + t.igst} /></td>
                         <td className="num"><Rupee paise={t.total} /></td>
                         <td className="num">
                           <button
@@ -521,7 +650,7 @@ export function SaleScreen() {
 
           {/* running total — the receipt's hero, gold-ruled */}
           <div className={`sale-receipt__total${emphasizePost ? ' rate-cell-flash' : ''}`}>
-            <span className="lbl">Total</span>
+            <span className="lbl">Grand total</span>
             <span
               key={totalTickKey}
               className={totalTickKey > 0 && !emphasizePost ? 'amt num-tick' : 'amt'}
@@ -532,11 +661,8 @@ export function SaleScreen() {
 
           {/* breakdown */}
           <dl className="kv">
-            <dt>Subtotal</dt>
-            <dd><Rupee paise={totals.subtotal} /></dd>
-            {totals.cgst > 0 && (<><dt>CGST</dt><dd><Rupee paise={totals.cgst} /></dd></>)}
-            {totals.sgst > 0 && (<><dt>SGST</dt><dd><Rupee paise={totals.sgst} /></dd></>)}
-            {totals.igst > 0 && (<><dt>IGST</dt><dd><Rupee paise={totals.igst} /></dd></>)}
+            <dt>Bill value{draft.gstInclusive && <span style={{ color: 'var(--text-faint)' }}> incl. GST</span>}</dt>
+            <dd><Rupee paise={totals.gross} /></dd>
             <dt>Discount <span style={{ color: 'var(--text-faint)' }}>₹</span></dt>
             <dd>
               <input
@@ -547,14 +673,28 @@ export function SaleScreen() {
                 onChange={(e) => setDraft((d) => ({ ...d, discount: Number(e.target.value) || 0 }))}
               />
             </dd>
-            <dt>Round-off <span style={{ color: 'var(--text-faint)' }}>₹</span></dt>
+            <dt>GST in the rates</dt>
+            <dd>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--t-sm)' }}>
+                <input type="checkbox" checked={draft.gstInclusive} onChange={(e) => setDraft((d) => ({ ...d, gstInclusive: e.target.checked }))} />
+                {draft.gstInclusive ? 'included' : 'added on top'}
+              </label>
+            </dd>
+            {/* tax is charged on the value after discount */}
+            <dt>Subtotal <span style={{ color: 'var(--text-faint)' }}>taxable</span></dt>
+            <dd><Rupee paise={totals.subtotal} /></dd>
+            {totals.cgst > 0 && (<><dt>CGST</dt><dd><Rupee paise={totals.cgst} /></dd></>)}
+            {totals.sgst > 0 && (<><dt>SGST</dt><dd><Rupee paise={totals.sgst} /></dd></>)}
+            {totals.igst > 0 && (<><dt>IGST</dt><dd><Rupee paise={totals.igst} /></dd></>)}
+            <dt>Round-off <span style={{ color: 'var(--text-faint)' }}>{draft.roundOff === null ? 'auto' : '₹'}</span></dt>
             <dd>
               <input
                 className="input input--num"
                 style={{ width: 100, height: 24 }}
                 type="number" step="0.01"
-                value={draft.roundOff}
-                onChange={(e) => setDraft((d) => ({ ...d, roundOff: Number(e.target.value) || 0 }))}
+                value={draft.roundOff ?? totals.roundOffPaise / 100}
+                title="Rounds to the nearest rupee. Type to override, clear to go back to auto."
+                onChange={(e) => setDraft((d) => ({ ...d, roundOff: e.target.value === '' ? null : Number(e.target.value) || 0 }))}
               />
             </dd>
           </dl>
@@ -584,76 +724,9 @@ export function SaleScreen() {
             </dd>
           </dl>
 
-          {/* old gold — metal taken in part-exchange against this bill */}
-          <div className="sale-receipt__sec">old gold</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
-            <span className="og-cap">metal</span>
-            <span className="og-cap">stamp</span>
-            <span className="og-cap">weight&nbsp;·&nbsp;g</span>
-            <span className="og-cap">rate&nbsp;·&nbsp;₹/g</span>
-          </div>
-          <div className="sale-oldgold" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
-            <select
-              className="input"
-              style={{ height: 24, fontSize: 'var(--t-sm)' }}
-              value={draft.oldGold?.category ?? 'gold'}
-              onChange={(e) => setDraft((d) => ({
-                ...d,
-                oldGold: {
-                  category: e.target.value as 'gold' | 'silver',
-                  stamp: d.oldGold?.stamp ?? '22k',
-                  weight: d.oldGold?.weight ?? 0,
-                  rate: d.oldGold?.rate ?? 0,
-                },
-              }))}
-            >
-              <option value="gold">gold</option>
-              <option value="silver">silver</option>
-            </select>
-            <input
-              className="input"
-              style={{ height: 24, fontFamily: 'var(--font-mono)' }}
-              placeholder="stamp"
-              value={draft.oldGold?.stamp ?? ''}
-              onChange={(e) => setDraft((d) => ({
-                ...d,
-                oldGold: {
-                  ...(d.oldGold ?? { category: 'gold', weight: 0, rate: 0 }),
-                  stamp: e.target.value,
-                },
-              }))}
-            />
-            <input
-              className="input input--num"
-              style={{ height: 24 }}
-              placeholder="g"
-              type="number" step="0.001"
-              value={draft.oldGold?.weight ?? 0}
-              onChange={(e) => setDraft((d) => ({
-                ...d,
-                oldGold: {
-                  ...(d.oldGold ?? { category: 'gold', stamp: '22k', rate: 0 }),
-                  weight: Number(e.target.value) || 0,
-                },
-              }))}
-            />
-            <input
-              className="input input--num"
-              style={{ height: 24 }}
-              placeholder="₹/g"
-              type="number" step="0.01"
-              value={draft.oldGold?.rate ?? 0}
-              onChange={(e) => setDraft((d) => ({
-                ...d,
-                oldGold: {
-                  ...(d.oldGold ?? { category: 'gold', stamp: '22k', weight: 0 }),
-                  rate: Number(e.target.value) || 0,
-                },
-              }))}
-            />
-          </div>
-          </div>
+          {/* old gold — metal taken in part-exchange against this bill, any number of pieces */}
+          <div className="sale-receipt__sec">old gold / silver</div>
+          <OldGoldRows rows={draft.oldGold} rates={rates} onChange={(oldGold) => setDraft((d) => ({ ...d, oldGold }))} />
 
           {/* paid + balance — gold-ruled */}
           <div className="sale-receipt__paid">
@@ -679,7 +752,13 @@ export function SaleScreen() {
               : 'Weigh & print'}
           </Button>
 
+          <Button onClick={estimate} disabled={!canPost || estimateMut.loading}>
+            {estimateMut.loading ? 'Preparing…' : 'Estimate only'}
+          </Button>
+
           {err && <InlineAlert message={err} onDismiss={() => setErr('')} />}
+          {estimateMut.error && <InlineAlert message={estimateMut.error} onDismiss={estimateMut.clearError} />}
+          {shareMut.error && <InlineAlert message={shareMut.error} onDismiss={shareMut.clearError} />}
           {postMut.error && <InlineAlert message={postMut.error} onDismiss={postMut.clearError} />}
 
           {lastPosted && !err && !postMut.error && (
@@ -691,6 +770,9 @@ export function SaleScreen() {
               <span style={{ fontFamily: 'var(--font-mono)' }}>
                 bill {lastPosted.billNo} · <Rupee paise={lastPosted.totalPaise} />
               </span>
+              <Button variant="link" onClick={() => shareMut.run({ id: lastPosted.id })} disabled={shareMut.loading}>
+                show PDF in folder
+              </Button>
             </div>
           )}
         </div>
@@ -698,7 +780,7 @@ export function SaleScreen() {
         </div>
         <div className="ledger-foot">
           <span>Lines <b>{draft.lines.length}</b></span>
-          <span>Total <b><Rupee paise={liveTotal} /></b></span>
+          <span>Grand total <b><Rupee paise={liveTotal} /></b></span>
           <span style={{ marginLeft: 'auto' }}>
             Balance <b className={totals.balance > 0 ? 'kv__neg' : totals.balance < 0 ? 'kv__pos' : ''}><Rupee paise={totals.balance} /></b>
           </span>

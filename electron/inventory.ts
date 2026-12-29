@@ -54,16 +54,16 @@ export function postPurchaseBill(
 // Convert: carve tagged pieces out of an untagged lot. One txn; append-only ledger.
 // Weight conservation: ONE -Σgross row on the lot + a +gross row per piece => Σ delta_wt_ug = 0.
 // A pair is one row whose gross is the combined weight of both physical pieces.
-// tag seq: per tag-prefix (acronym-stamp), MAX existing suffix + 1 (computed in-txn, so
-// same-acronym designs never collide); pieces.tag_code UNIQUE is the backstop (collision => rollback).
+// tag seq: per tag-prefix (sku-stamp), MAX existing suffix + 1 (computed in-txn, so
+// designs whose SKUs clean to the same prefix never collide); pieces.tag_code UNIQUE is the backstop (collision => rollback).
 export function convertLot(db: Database.Database, input: ConvertInput, actor = 'system'): { pieceIds: number[] } {
   return db.transaction(() => {
     const lot = db.prepare('SELECT * FROM stock_lots WHERE id = ?').get(input.lotId) as
       | { id: number; item_id: number; remaining_wt_ug: number; purchase_date: number; purchase_bhav_paise: number }
       | undefined;
     if (!lot) throw new Error(`lot ${input.lotId} not found`);
-    const item = db.prepare('SELECT name, category FROM items WHERE id = ?').get(lot.item_id) as
-      | { name: string; category: string }
+    const item = db.prepare('SELECT sku, category FROM items WHERE id = ?').get(lot.item_id) as
+      | { sku: string; category: string }
       | undefined;
     if (!item) throw new Error(`item ${lot.item_id} not found`);
     const isMetal = item.category === 'gold' || item.category === 'silver';
@@ -98,14 +98,14 @@ export function convertLot(db: Database.Database, input: ConvertInput, actor = '
       const fine = isMetal ? fineWeightUg(p.netWtUg, item.category, stamp!) : 0;
       if (isMetal && fine === 0) throw new Error(`unknown stamp '${stamp}' for ${item.category}`);
 
-      const prefix = tagCode(item.name, stamp ?? 'NA', 0).slice(0, -4); // 'RING-22K-'
+      const prefix = tagCode(item.sku, stamp ?? 'NA', 0).slice(0, -4); // 'RG01-22K-'
       let seq = nextSeq.get(prefix);
       if (seq === undefined) {
         const rows = likePrefix.all(`${prefix}%`) as { tag_code: string }[];
         seq = rows.reduce((m, r) => Math.max(m, parseInt(r.tag_code.slice(prefix.length), 10) || 0), 0) + 1;
       }
       nextSeq.set(prefix, seq + 1);
-      const code = tagCode(item.name, stamp ?? 'NA', seq);
+      const code = tagCode(item.sku, stamp ?? 'NA', seq);
 
       const pieceId = Number(
         insPiece.run(
