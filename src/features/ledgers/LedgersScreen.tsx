@@ -9,7 +9,7 @@ import {
 } from '@/components/ui';
 import { BalancedMark } from '@/components/illustrations';
 
-type Tab = 'cash' | 'metal' | 'party';
+type Tab = 'cash' | 'bank' | 'metal' | 'party';
 
 export function LedgersScreen() {
   const [tab, setTab] = useState<Tab>('cash');
@@ -21,12 +21,14 @@ export function LedgersScreen() {
           onChange={setTab}
           tabs={[
             { value: 'cash',  label: 'Cash' },
+            { value: 'bank',  label: 'Bank / UPI' },
             { value: 'metal', label: 'Metal' },
             { value: 'party', label: 'Party' },
           ]}
         />
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-          {tab === 'cash'  && <CashLedger />}
+          {tab === 'cash'  && <MoneyLedger kind="cash" />}
+          {tab === 'bank'  && <MoneyLedger kind="bank" />}
           {tab === 'metal' && <MetalLedger />}
           {tab === 'party' && <PartyLedger />}
         </div>
@@ -37,16 +39,17 @@ export function LedgersScreen() {
 
 /* ---------------------------- Cash ---------------------------- */
 
-function CashLedger() {
-  const r = useAsync<any[]>(() => invoke(CH.ledgerCash, {}));
-  if (r.loading) return <LoadingState label="opening the cash ledger…" />;
+function MoneyLedger({ kind }: { kind: 'cash' | 'bank' }) {
+  const bank = kind === 'bank';
+  const r = useAsync<any[]>(() => invoke(bank ? CH.ledgerBank : CH.ledgerCash, {}), [kind]);
+  if (r.loading) return <LoadingState label={`opening the ${kind} ledger…`} />;
   if (r.error)   return <InlineAlert message={r.error} onDismiss={() => r.reload()} />;
   const rows = r.data ?? [];
   const closing = rows.length ? rows[rows.length - 1].balancePaise : 0;
 
   return (
     <Sheet
-      title="Cash ledger"
+      title={bank ? 'Bank / UPI ledger' : 'Cash ledger'}
       action={
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
           <span style={{ fontSize: 'var(--t-sm)', color: 'var(--text-mute)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
@@ -60,7 +63,7 @@ function CashLedger() {
       flush
     >
       {rows.length === 0 ? (
-        <Empty mark="till" title="The till has been quiet" />
+        <Empty mark="till" title={bank ? 'No bank or UPI money has moved yet' : 'The till has been quiet'} />
       ) : (
         <table className="table">
           <thead>
@@ -68,8 +71,8 @@ function CashLedger() {
               <th style={{ width: 170 }}>When</th>
               <th style={{ width: 160 }}>Ref</th>
               <th>Note</th>
-              <th className="num" style={{ width: 120 }}>Debit</th>
-              <th className="num" style={{ width: 120 }}>Credit</th>
+              <th className="num" style={{ width: 120 }}>In</th>
+              <th className="num" style={{ width: 120 }}>Out</th>
               <th className="num" style={{ width: 140 }}>Balance</th>
             </tr>
           </thead>

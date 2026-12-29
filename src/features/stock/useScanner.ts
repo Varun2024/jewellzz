@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import type { KeyboardEvent } from 'react';
 
-export type StockMode = 'register' | 'receive' | 'tag' | 'count' | 'parties';
+export type StockMode = 'register' | 'receive' | 'tag' | 'count' | 'parties' | 'old' | 'damaged';
 
 export type ScanState = { buf: string; lastTs: number };
 
